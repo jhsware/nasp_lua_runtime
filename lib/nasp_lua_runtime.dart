@@ -30,9 +30,12 @@
 ///    participant's overrides by `YYYY-MM-DD`), [nonWorkdayVariants] (the
 ///    `<base>_non_workday` fields of a settings schema), [ruleForDayType]
 ///    (the `settings.rule` a script sees on a day of a type; it never holds
-///    a variant key) and [hasDayTypedRule] (whether a host needs two
-///    scheduling runs). A bundle that declares no variant field runs exactly
-///    as before.
+///    a variant key), [hasDayTypedRule] (whether a host needs two
+///    scheduling runs), [participantDayOf] and [dayTypeAt] (the
+///    participant's day of a moment, which starts at the wake time: the
+///    `signals.day_type` of a round), [mergeDayTyped] and
+///    [mergeRegenerateAfter] (what a host keeps from the two runs). A bundle
+///    that declares no variant field runs exactly as before.
 ///  - [ScriptError] / [ScriptErrorType] / [ScriptKind] — the cross-host error
 ///    taxonomy (§6.4).
 ///  - The schema types ([Schema], [TypeSpec], [Field], [Constraint]) and the
@@ -63,6 +66,7 @@
 library;
 
 export 'src/contracts/contracts.dart';
+export 'src/day_typed_merge.dart';
 export 'src/day_types.dart';
 export 'src/errors.dart';
 export 'src/local_time.dart';
