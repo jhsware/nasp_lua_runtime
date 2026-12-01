@@ -60,6 +60,11 @@
 ///    Every kind takes a `seed`: required on `question_selection`,
 ///    `follow_up`, `question_follow_up` and `question_dynamic`, optional on
 ///    `scheduling`.
+///    Every kind's `signals` takes the optional `day_type` (0.16.0,
+///    additive; [dayTypeWireValues]: `workday` or `non_workday`): on
+///    `scheduling` the type of the run, on the other kinds the type of the
+///    participant's day of the round ([dayTypeAt]), with the `settings.rule`
+///    of that type. A host that knows no day types leaves it out.
 ///    Every timestamp of every contract is local epoch seconds in the zone
 ///    of the run; the host converts with [LocalTimeCodec]. The `follow_up`
 ///    output is `{trigger_at, tag}` or `{trigger_in_seconds, tag}`.

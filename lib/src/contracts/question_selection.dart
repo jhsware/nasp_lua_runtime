@@ -11,9 +11,11 @@
 ///    supply it so selection can read `settings.rule`). A participant-scope
 ///    override wins over the study-scope settings.
 ///  - `signals` — participant-specific data the script analyses. Today the
-///    participant's identity (`participant_id`) and the recent `answers`
-///    (ids + timestamps only); later device telemetry such as location and
-///    usage (additive). Anything participant-specific is a signal.
+///    participant's identity (`participant_id`), the recent `answers`
+///    (ids + timestamps only) and the optional `day_type` of the
+///    participant's day of this round (`workday` or `non_workday`, 0.16.0);
+///    later device telemetry such as location and usage (additive).
+///    Anything participant-specific is a signal.
 ///  - top-level — invocation values from the host: the `trigger` (time, tag
 ///    and type) and a `seed` for host-provided randomness. The tag is chosen
 ///    by the scheduling script; the type is the round type set by the host:
@@ -27,6 +29,7 @@
 /// `reason`.
 library;
 
+import '../day_types.dart';
 import '../errors.dart';
 import '../schema.dart';
 import 'round_types.dart';
@@ -41,6 +44,7 @@ import 'scheduling.dart' show resolvedSettingsSpec;
 /// 0.14.0 added the optional `trigger.type` (additive, still 3).
 /// 0.15.0 added the optional `mandatory` on the catalog questions and the
 /// items (additive, still 3).
+/// 3 (0.16.0): optional `signals.day_type` added — additive, no bump.
 const int questionSelectionContractVersion = 3;
 
 /// The global Lua function the runtime invokes:
@@ -133,6 +137,17 @@ final ContractDescriptor questionSelectionContract = ContractDescriptor(
               Field('answered_at', TypeSpec.timestamp()),
             ]),
           ),
+        ),
+        // The type of the participant's day of this round: "workday" or
+        // "non_workday" (day types, rule 6); settings.rule is the rule of
+        // that type. Optional (0.16.0, additive): a host that knows no day
+        // types leaves it out, and a script that does not read it behaves
+        // as before.
+        Field(
+          'day_type',
+          TypeSpec.enumeration(dayTypeWireValues),
+          required: false,
+          nullable: true,
         ),
       ]),
     ),

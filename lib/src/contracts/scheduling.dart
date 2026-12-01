@@ -12,11 +12,12 @@
 ///    `nasp_scheduling` domain versions (its `rule` is opaque JSON). A
 ///    participant-scope override wins over the study-scope settings.
 ///  - `signals` — participant-specific data the script analyses. Today the
-///    participant's identity (`participant_id`) and `enrolment_date`, the
+///    participant's identity (`participant_id`), `enrolment_date`, the
 ///    moment the participant enrolled (a local time with a clock time, not
 ///    midnight of a date; a script can schedule relative to it, for example
-///    `add_seconds(input.signals.enrolment_date, 300)`); later device
-///    telemetry such as location and usage (additive). Anything
+///    `add_seconds(input.signals.enrolment_date, 300)`), and the optional
+///    `day_type` of the run (`workday` or `non_workday`, 0.16.0); later
+///    device telemetry such as location and usage (additive). Anything
 ///    participant-specific is a signal.
 ///  - top-level — invocation values from the host: the wall-clock `now` and
 ///    an optional `seed` for host-provided randomness.
@@ -32,8 +33,15 @@
 /// must not schedule triggers past the effective end.
 /// Output is an ordered list of tagged trigger times plus an optional
 /// `regenerate_after` hint.
+///
+/// Day types (0.16.0, docs/design/day-types.md): when the settings schema
+/// declares `_non_workday` variant fields that change the rule, the host
+/// makes two runs, one with the rule of each day type and `signals.day_type`
+/// set, and keeps the triggers of each run on the days of its type
+/// (`mergeDayTyped`). The script is not changed.
 library;
 
+import '../day_types.dart';
 import '../errors.dart';
 import '../schema.dart';
 
@@ -44,6 +52,7 @@ import '../schema.dart';
 /// 2 (0.9.0): optional top-level `seed` added — additive, no bump.
 /// 3 (0.13.0): every timestamp is local epoch seconds in the zone of the run;
 /// `study.timezone` renamed `zone`.
+/// 3 (0.16.0): optional `signals.day_type` added — additive, no bump.
 const int schedulingContractVersion = 3;
 
 /// The global Lua function the runtime invokes: `schedule(input) -> output`.
@@ -128,6 +137,17 @@ final ContractDescriptor schedulingContract = ContractDescriptor(
         // The moment of enrolment, with its clock time. Local epoch seconds
         // in the zone of the run.
         Field('enrolment_date', TypeSpec.timestamp()),
+        // The type of this run: "workday" or "non_workday" (day types,
+        // rule 7); settings.rule is the rule of that type. Optional (0.16.0,
+        // additive): a host that knows no day types, or that makes one run,
+        // leaves it out, and a script that does not read it behaves as
+        // before.
+        Field(
+          'day_type',
+          TypeSpec.enumeration(dayTypeWireValues),
+          required: false,
+          nullable: true,
+        ),
       ]),
     ),
     // Invocation values from the host: the current wall-clock time, as local

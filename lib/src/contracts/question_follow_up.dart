@@ -14,9 +14,10 @@
 ///    gets: its `id`, the `root_question_id` and all member `questions`
 ///    (`id`, `role`, `type`, `tags`, `position`). It is the same for each
 ///    participant.
-///  - `signals` — data about this participant: the `participant_id` and the
-///    `answers` of this presentation, in answer order. In Lua, `answers[1]` is
-///    the answer to the root question.
+///  - `signals` — data about this participant: the `participant_id`, the
+///    `answers` of this presentation, in answer order, and the optional
+///    `day_type` of the participant's day (`workday` or `non_workday`,
+///    0.16.0). In Lua, `answers[1]` is the answer to the root question.
 ///  - top-level — invocation values from the host: `now` (the `answered_at`
 ///    of the last answer), the `zone` of the run and a `seed` for
 ///    host-provided randomness.
@@ -36,6 +37,7 @@
 /// null or empty `questions` list means "the presentation is complete".
 library;
 
+import '../day_types.dart';
 import '../errors.dart';
 import '../schema.dart';
 
@@ -46,6 +48,7 @@ import '../schema.dart';
 /// a top-level `zone` (required).
 /// 0.15.0 added the optional `mandatory` on the members and on the output
 /// questions (additive, still 2).
+/// 2 (0.16.0): optional `signals.day_type` added — additive, no bump.
 const int questionFollowUpContractVersion = 2;
 
 /// The global Lua function the runtime invokes:
@@ -111,6 +114,16 @@ final ContractDescriptor questionFollowUpContract = ContractDescriptor(
               Field('answered_at', TypeSpec.timestamp()),
             ]),
           ),
+        ),
+        // The type of the participant's day of this presentation: "workday"
+        // or "non_workday" (day types, rule 6). Optional (0.16.0, additive):
+        // a host that knows no day types leaves it out, and a script that
+        // does not read it behaves as before.
+        Field(
+          'day_type',
+          TypeSpec.enumeration(dayTypeWireValues),
+          required: false,
+          nullable: true,
         ),
       ]),
     ),
