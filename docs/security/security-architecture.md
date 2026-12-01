@@ -1,8 +1,10 @@
 # nasp_lua_runtime — Security Architecture
 
-> **Version:** 1.0
+> **Version:** 1.1
 > **Date:** 2026-12-01
 > **Status:** Describes the code as built (runtime 0.16.0, tag `v0.16.0`).
+> **Changed in 1.1 (2026-12-01):** §12 — the server now bounds every call
+> from outside, as the mobile app does. The runtime did not change.
 > **Audience:** Engineers who change the runtime or embed it in a host, and
 > security reviewers of any nasp_waves repository
 > **Related documents:** [README](../../README.md) ·
@@ -426,13 +428,16 @@ documents say what each host does as built.
    failure as a `ScriptError`; §7.3 names a step where another exception is
    not caught.
 
-As built on 2026-12-01, the two hosts meet duty 1 differently. The mobile app
+As built on 2026-12-01, both hosts meet duty 1 the same way. The mobile app
 runs each call in a spawned isolate and kills it one second after the budget
 timeout (`lib/core/scripts/script_engine_execute.dart` in
-`nasp_waves_mobile_app`). The server calls the runtime in its own isolate,
-with the default budget and no outer limit, so a script that loops without a
-host call stops the server
-(`nasp_waves_server/docs/security/security-architecture.md` §9.3 and gap G2).
+`nasp_waves_mobile_app`). The server does the same through the
+`IsolateScriptRunner` of its package `nasp_script_runner`, for `run`,
+`compile` and `declarations`, and lets a bounded number of script isolates
+run at one time
+(`nasp_waves_server/docs/security/security-architecture.md` §9.3). Neither
+host bounds the memory of a script: the isolates share the heap of the
+process.
 
 ---
 
