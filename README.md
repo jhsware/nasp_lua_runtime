@@ -15,6 +15,12 @@ DST rules. The authority is `nasp_waves_server/docs/design/time-model.md`.
 day-typed scheduling merge and `signals.day_type`. The authority is
 `nasp_waves_server/docs/design/scripting.md` §9.4.
 
+The security architecture of this package is in
+[docs/security/security-architecture.md](docs/security/security-architecture.md):
+the trust boundary between a script and its host, the sandbox surface, the
+budgets and what they do not enforce, the duties of a host, and the known
+gaps.
+
 ## What it provides
 
 - `LuaScriptRuntime` — the sandboxed, deterministic execution engine over
@@ -267,6 +273,10 @@ helpers (below). No `io`, `os`, `require`, `package`, `dofile`, `loadfile`,
 output size) are enforced per invocation. Note: a hard instruction-count
 budget for pure CPU loops is deferred — the engine exposes only a
 line/breakpoint hook.
+
+[docs/security/security-architecture.md](docs/security/security-architecture.md)
+states how each guarantee is enforced, what is not enforced, and what a host
+must do.
 
 ## Local-time helpers
 
