@@ -21,6 +21,21 @@
 ///    wall-clock time in an IANA zone (the tz database of
 ///    `package:timezone`), with the gap and overlap rules. Both hosts use it
 ///    before and after a run (docs/design/time-model.md).
+///  - [weekendWeekdaysOf] — the weekend days of the country of an IANA zone
+///    (ISO weekdays), generated from the CLDR week data and the tzdb
+///    (`bin/generate_weekend_days.dart`). Saturday and Sunday unless the
+///    table says otherwise. Like the tz data, it rides on the tag.
+///  - Day types (docs/design/day-types.md) — [DayType] (`workday`,
+///    `non_workday`), [DayTypes] (the weekend of the zone plus the
+///    participant's overrides by `YYYY-MM-DD`), [nonWorkdayVariants] (the
+///    `<base>_non_workday` fields of a settings schema), [ruleForDayType]
+///    (the `settings.rule` a script sees on a day of a type; it never holds
+///    a variant key), [hasDayTypedRule] (whether a host needs two
+///    scheduling runs), [participantDayOf] and [dayTypeAt] (the
+///    participant's day of a moment, which starts at the wake time: the
+///    `signals.day_type` of a round), [mergeDayTyped] and
+///    [mergeRegenerateAfter] (what a host keeps from the two runs). A bundle
+///    that declares no variant field runs exactly as before.
 ///  - [ScriptError] / [ScriptErrorType] / [ScriptKind] — the cross-host error
 ///    taxonomy (§6.4).
 ///  - The schema types ([Schema], [TypeSpec], [Field], [Constraint]) and the
@@ -45,13 +60,21 @@
 ///    Every kind takes a `seed`: required on `question_selection`,
 ///    `follow_up`, `question_follow_up` and `question_dynamic`, optional on
 ///    `scheduling`.
+///    Every kind's `signals` takes the optional `day_type` (0.16.0,
+///    additive; [dayTypeWireValues]: `workday` or `non_workday`): on
+///    `scheduling` the type of the run, on the other kinds the type of the
+///    participant's day of the round ([dayTypeAt]), with the `settings.rule`
+///    of that type. A host that knows no day types leaves it out.
 ///    Every timestamp of every contract is local epoch seconds in the zone
 ///    of the run; the host converts with [LocalTimeCodec]. The `follow_up`
 ///    output is `{trigger_at, tag}` or `{trigger_in_seconds, tag}`.
 library;
 
 export 'src/contracts/contracts.dart';
+export 'src/day_typed_merge.dart';
+export 'src/day_types.dart';
 export 'src/errors.dart';
 export 'src/local_time.dart';
 export 'src/schema.dart';
 export 'src/vm.dart';
+export 'src/weekend_days.dart';

@@ -18,9 +18,11 @@
 ///    step) and the `question_ids` that the host presents in this step, in
 ///    order. Fixed and dynamic questions are both in the list.
 ///  - `signals` — data about this participant: the `participant_id`, the
-///    `answers` of this presentation in answer order (empty at step 0), and
-///    the `earlier_presentations` of this branched question by this
-///    participant, oldest first (empty in the first round).
+///    `answers` of this presentation in answer order (empty at step 0), the
+///    `earlier_presentations` of this branched question by this
+///    participant, oldest first (empty in the first round), and the optional
+///    `day_type` of the participant's day (`workday` or `non_workday`,
+///    0.16.0).
 ///  - top-level — invocation values from the host: `now`, the `zone` of the
 ///    run and a `seed` for host-provided randomness.
 ///
@@ -39,6 +41,7 @@
 /// the schema does not declare, so a script that returns one changes nothing.
 library;
 
+import '../day_types.dart';
 import '../errors.dart';
 import '../schema.dart';
 
@@ -48,6 +51,7 @@ import '../schema.dart';
 /// 2 (0.13.0): every timestamp is local epoch seconds in the zone of the run;
 /// a top-level `zone` (required).
 /// 0.15.0 added the optional `mandatory` on the members (additive, still 2).
+/// 2 (0.16.0): optional `signals.day_type` added — additive, no bump.
 const int questionDynamicContractVersion = 2;
 
 /// The global Lua function the runtime invokes:
@@ -145,6 +149,16 @@ final ContractDescriptor questionDynamicContract = ContractDescriptor(
               Field('answers', TypeSpec.list(_answer())),
             ]),
           ),
+        ),
+        // The type of the participant's day of this presentation: "workday"
+        // or "non_workday" (day types, rule 6). Optional (0.16.0, additive):
+        // a host that knows no day types leaves it out, and a script that
+        // does not read it behaves as before.
+        Field(
+          'day_type',
+          TypeSpec.enumeration(dayTypeWireValues),
+          required: false,
+          nullable: true,
         ),
       ]),
     ),
