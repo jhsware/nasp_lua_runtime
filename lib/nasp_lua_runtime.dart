@@ -21,6 +21,10 @@
 ///    wall-clock time in an IANA zone (the tz database of
 ///    `package:timezone`), with the gap and overlap rules. Both hosts use it
 ///    before and after a run (docs/design/time-model.md).
+///  - [weekendWeekdaysOf] — the weekend days of the country of an IANA zone
+///    (ISO weekdays), generated from the CLDR week data and the tzdb
+///    (`bin/generate_weekend_days.dart`). Saturday and Sunday unless the
+///    table says otherwise. Like the tz data, it rides on the tag.
 ///  - [ScriptError] / [ScriptErrorType] / [ScriptKind] — the cross-host error
 ///    taxonomy (§6.4).
 ///  - The schema types ([Schema], [TypeSpec], [Field], [Constraint]) and the
@@ -55,3 +59,4 @@ export 'src/errors.dart';
 export 'src/local_time.dart';
 export 'src/schema.dart';
 export 'src/vm.dart';
+export 'src/weekend_days.dart';
