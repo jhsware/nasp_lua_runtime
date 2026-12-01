@@ -1,0 +1,225 @@
+/// Day types (runtime 0.16.0; docs/design/day-types.md): the type of a
+/// participant's day, `workday` or `non_workday`, and the settings a script
+/// sees for each type. Both hosts call these functions, so the server's
+/// simulation and the phone decide the same way.
+///
+/// The rules (numbered as in docs/design/day-types.md §2):
+///
+///  1. A participant's day has a day type: [DayType.workday] (`workday`) or
+///     [DayType.nonWorkday] (`non_workday`).
+///  2. Default: a local calendar date is a non-workday when its weekday is a
+///     weekend day of the country of the zone of the run
+///     ([weekendWeekdaysOf]), else a workday.
+///  3. Override: a map of local date (`YYYY-MM-DD`) to day type; an entry
+///     wins over the default ([DayTypes]).
+///  4. Variant fields: in a settings schema, a field `<base>_non_workday` is
+///     the non-workday variant of the declared field `<base>` when both have
+///     the same type and format ([nonWorkdayVariants]).
+///  5. The rule a script sees: [ruleForDayType].
+///
+/// Rules 6 and 7 (the day of a moment and the day-typed merge of two
+/// scheduling runs) are in `day_typed_merge.dart`.
+library;
+
+import 'schema.dart';
+import 'weekend_days.dart';
+
+/// The type of a participant's day (rule 1).
+enum DayType {
+  /// A workday: the base fields of the settings apply.
+  workday('workday'),
+
+  /// A non-workday: the `_non_workday` variant fields apply.
+  nonWorkday('non_workday');
+
+  const DayType(this.wire);
+
+  /// The wire string: `workday` or `non_workday`. It is the value of
+  /// `signals.day_type`.
+  final String wire;
+
+  /// The day type whose [wire] string is [value], or null for any other
+  /// value (including null and a value that is not a string).
+  static DayType? tryParse(Object? value) {
+    for (final type in values) {
+      if (type.wire == value) return type;
+    }
+    return null;
+  }
+}
+
+/// The wire strings of the day types, in the order of [DayType.values]:
+/// `workday`, `non_workday`. The enumeration of `signals.day_type`.
+final List<String> dayTypeWireValues = List.unmodifiable([
+  for (final type in DayType.values) type.wire,
+]);
+
+/// The suffix of a variant field (rule 4): `wake_time_non_workday` is the
+/// non-workday variant of `wake_time`.
+const String nonWorkdaySuffix = '_non_workday';
+
+/// The day types of the calendar dates of one participant (rules 2 and 3):
+/// the weekend of [zone] and the participant's [overrides].
+class DayTypes {
+  /// The day types in [zone] (an IANA zone id, the zone of the run) with the
+  /// participant's [overrides] (local date `YYYY-MM-DD` to day type).
+  ///
+  /// A key that is not a strict `YYYY-MM-DD` calendar date (four-digit year,
+  /// two-digit month and day, a date that exists) is ignored, not an error:
+  /// the hosts validate the overrides where they accept them.
+  DayTypes({required this.zone, Map<String, DayType> overrides = const {}})
+    : weekendWeekdays = weekendWeekdaysOf(zone),
+      overrides = Map.unmodifiable({
+        for (final entry in overrides.entries)
+          if (isDateKey(entry.key)) entry.key: entry.value,
+      });
+
+  /// The IANA zone id of the run.
+  final String zone;
+
+  /// The weekend of [zone] as ISO weekdays (1 = Monday to 7 = Sunday).
+  final Set<int> weekendWeekdays;
+
+  /// The valid overrides, keyed `YYYY-MM-DD`. Unmodifiable.
+  final Map<String, DayType> overrides;
+
+  /// The day type of the calendar date of [localDate].
+  ///
+  /// [localDate] is a wall-clock time as `LocalTimeCodec.toLocal` gives it
+  /// (`isUtc` true, the fields are the local time); only its date fields
+  /// (`year`, `month`, `day`, `weekday`) are read. An override wins;
+  /// otherwise a weekend weekday of [zone] is [DayType.nonWorkday] and every
+  /// other weekday is [DayType.workday].
+  DayType of(DateTime localDate) {
+    final override = overrides[keyOf(localDate)];
+    if (override != null) return override;
+    return weekendWeekdays.contains(localDate.weekday)
+        ? DayType.nonWorkday
+        : DayType.workday;
+  }
+
+  /// The override key of the date of [localDate]: `YYYY-MM-DD` of its date
+  /// fields.
+  static String keyOf(DateTime localDate) =>
+      '${localDate.year.toString().padLeft(4, '0')}-'
+      '${localDate.month.toString().padLeft(2, '0')}-'
+      '${localDate.day.toString().padLeft(2, '0')}';
+
+  /// True when [key] is a strict `YYYY-MM-DD` key of a date that exists.
+  static bool isDateKey(String key) {
+    final match = _dateKey.firstMatch(key);
+    if (match == null) return false;
+    final year = int.parse(match.group(1)!);
+    final month = int.parse(match.group(2)!);
+    final day = int.parse(match.group(3)!);
+    if (month < 1 || month > 12 || day < 1) return false;
+    final date = DateTime.utc(year, month, day);
+    return date.month == month && date.day == day;
+  }
+
+  static final RegExp _dateKey = RegExp(r'^(\d{4})-(\d{2})-(\d{2})$');
+}
+
+/// The non-workday variants that [schema] declares (rule 4): base field
+/// name to variant field name, in the order of the variant fields in the
+/// schema. Empty for a null schema.
+///
+/// A top-level field `X_non_workday` is the variant of `X` only when `X` is
+/// a declared top-level field with the same type kind ([TypeSpec.type]) and
+/// the same [Field.format]. A `_non_workday` field without such a base is an
+/// ordinary field and passes to the script as before.
+Map<String, String> nonWorkdayVariants(Schema? schema) {
+  if (schema == null) return const {};
+  final byName = {for (final field in schema.fields) field.name: field};
+  final out = <String, String>{};
+  for (final field in schema.fields) {
+    final name = field.name;
+    if (!name.endsWith(nonWorkdaySuffix)) continue;
+    final baseName = name.substring(0, name.length - nonWorkdaySuffix.length);
+    final base = byName[baseName];
+    if (baseName.isEmpty || base == null) continue;
+    if (base.type.type != field.type.type || base.format != field.format) {
+      continue;
+    }
+    out[baseName] = name;
+  }
+  return out;
+}
+
+/// The rule a script sees on a day of [type] (rule 5): a new map, a shallow
+/// copy of [rule] without any variant key of [schema]. For
+/// [DayType.nonWorkday] each base field takes the value of its variant when
+/// [rule] has a non-null one; a null or absent variant means "the same as
+/// the base".
+///
+/// The keys keep the order of [rule]; a variant key is left out, and a base
+/// that [rule] lacks takes the place of its variant. Without a schema, or
+/// with a schema that declares no variant, the result equals [rule]. [rule]
+/// is never changed.
+Map<String, Object?> ruleForDayType(
+  Map<String, Object?> rule,
+  Schema? schema,
+  DayType type,
+) {
+  final variants = nonWorkdayVariants(schema);
+  if (variants.isEmpty) return Map<String, Object?>.of(rule);
+  final baseOf = {for (final entry in variants.entries) entry.value: entry.key};
+  final nonWorkday = type == DayType.nonWorkday;
+  final out = <String, Object?>{};
+  rule.forEach((key, value) {
+    final base = baseOf[key];
+    if (base != null) {
+      // A variant key. On a non-workday it fills a base that the rule lacks.
+      if (nonWorkday && value != null && !rule.containsKey(base)) {
+        out[base] = value;
+      }
+      return;
+    }
+    final variant = variants[key];
+    if (nonWorkday && variant != null && rule[variant] != null) {
+      out[key] = rule[variant];
+    } else {
+      out[key] = value;
+    }
+  });
+  return out;
+}
+
+/// True when the rules of the two day types differ (rule 5), so that a host
+/// has to make two scheduling runs (rule 7). The two results of
+/// [ruleForDayType] are compared structurally: maps by their entries (in
+/// any order), lists element by element, an `int` never equal to a
+/// `double`.
+bool hasDayTypedRule(Map<String, Object?> rule, Schema? schema) {
+  if (nonWorkdayVariants(schema).isEmpty) return false;
+  return !_jsonEquals(
+    ruleForDayType(rule, schema, DayType.workday),
+    ruleForDayType(rule, schema, DayType.nonWorkday),
+  );
+}
+
+/// Structural equality of two JSON values: maps by their entries (in any
+/// order), lists element by element; an `int` is never equal to a `double`,
+/// because a script sees the difference (the marshaller keeps it).
+bool _jsonEquals(Object? a, Object? b) {
+  if (a is Map && b is Map) {
+    if (a.length != b.length) return false;
+    for (final key in a.keys) {
+      if (!b.containsKey(key) || !_jsonEquals(a[key], b[key])) {
+        return false;
+      }
+    }
+    return true;
+  }
+  if (a is List && b is List) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (!_jsonEquals(a[i], b[i])) return false;
+    }
+    return true;
+  }
+  if (a is num && b is num) {
+    return (a is int) == (b is int) && a == b;
+  }
+  return a == b;
+}

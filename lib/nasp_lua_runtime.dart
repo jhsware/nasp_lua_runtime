@@ -25,6 +25,14 @@
 ///    (ISO weekdays), generated from the CLDR week data and the tzdb
 ///    (`bin/generate_weekend_days.dart`). Saturday and Sunday unless the
 ///    table says otherwise. Like the tz data, it rides on the tag.
+///  - Day types (docs/design/day-types.md) — [DayType] (`workday`,
+///    `non_workday`), [DayTypes] (the weekend of the zone plus the
+///    participant's overrides by `YYYY-MM-DD`), [nonWorkdayVariants] (the
+///    `<base>_non_workday` fields of a settings schema), [ruleForDayType]
+///    (the `settings.rule` a script sees on a day of a type; it never holds
+///    a variant key) and [hasDayTypedRule] (whether a host needs two
+///    scheduling runs). A bundle that declares no variant field runs exactly
+///    as before.
 ///  - [ScriptError] / [ScriptErrorType] / [ScriptKind] — the cross-host error
 ///    taxonomy (§6.4).
 ///  - The schema types ([Schema], [TypeSpec], [Field], [Constraint]) and the
@@ -55,6 +63,7 @@
 library;
 
 export 'src/contracts/contracts.dart';
+export 'src/day_types.dart';
 export 'src/errors.dart';
 export 'src/local_time.dart';
 export 'src/schema.dart';
