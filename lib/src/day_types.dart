@@ -1,4 +1,4 @@
-/// Day types (runtime 0.16.0; docs/design/day-types.md): the type of a
+/// Day types (runtime 0.17.0; docs/design/day-types.md): the type of a
 /// participant's day, `workday` or `non_workday`, and the settings a script
 /// sees for each type. Both hosts call these functions, so the server's
 /// simulation and the phone decide the same way.
@@ -7,11 +7,11 @@
 ///
 ///  1. A participant's day has a day type: [DayType.workday] (`workday`) or
 ///     [DayType.nonWorkday] (`non_workday`).
-///  2. Default: a local calendar date is a non-workday when its weekday is a
-///     weekend day of the country of the zone of the run
-///     ([weekendWeekdaysOf]), else a workday.
-///  3. Override: a map of local date (`YYYY-MM-DD`) to day type; an entry
-///     wins over the default ([DayTypes]).
+///  2. Default: Saturday and Sunday are non-workdays and every other weekday
+///     is a workday, in every zone ([defaultNonWorkdayWeekdays]).
+///  3. The participant's week: a set of non-workday weekdays replaces the
+///     default; an override of a single local date (`YYYY-MM-DD`) wins over
+///     both ([DayTypes]).
 ///  4. Variant fields: in a settings schema, a field `<base>_non_workday` is
 ///     the non-workday variant of the declared field `<base>` when both have
 ///     the same type and format ([nonWorkdayVariants]).
@@ -22,7 +22,6 @@
 library;
 
 import 'schema.dart';
-import 'weekend_days.dart';
 
 /// The type of a participant's day (rule 1).
 enum DayType {
@@ -58,27 +57,46 @@ final List<String> dayTypeWireValues = List.unmodifiable([
 /// non-workday variant of `wake_time`.
 const String nonWorkdaySuffix = '_non_workday';
 
+/// The non-workdays of a participant who has no weekly pattern, in every
+/// zone (rule 2): Saturday and Sunday, as ISO weekdays (1 = Monday to
+/// 7 = Sunday, the numbering of `DateTime.weekday` and of
+/// `local_time(ts).weekday`).
+const Set<int> defaultNonWorkdayWeekdays = {6, 7};
+
 /// The day types of the calendar dates of one participant (rules 2 and 3):
-/// the weekend of [zone] and the participant's [overrides].
+/// the participant's non-workday weekdays and their [overrides].
 class DayTypes {
-  /// The day types in [zone] (an IANA zone id, the zone of the run) with the
-  /// participant's [overrides] (local date `YYYY-MM-DD` to day type).
+  /// The day types of a participant whose non-workdays are the ISO weekdays
+  /// [nonWorkdayWeekdays] (1 = Monday to 7 = Sunday), with the participant's
+  /// [overrides] (local date `YYYY-MM-DD` to day type).
   ///
-  /// A key that is not a strict `YYYY-MM-DD` calendar date (four-digit year,
-  /// two-digit month and day, a date that exists) is ignored, not an error:
-  /// the hosts validate the overrides where they accept them.
-  DayTypes({required this.zone, Map<String, DayType> overrides = const {}})
-    : weekendWeekdays = weekendWeekdaysOf(zone),
-      overrides = Map.unmodifiable({
-        for (final entry in overrides.entries)
-          if (isDateKey(entry.key)) entry.key: entry.value,
-      });
+  /// A null [nonWorkdayWeekdays] means the participant has no weekly
+  /// pattern: [defaultNonWorkdayWeekdays] (Saturday and Sunday) applies. An
+  /// empty set is a weekly pattern too: every weekday is a workday. A value
+  /// outside 1..7 is dropped.
+  ///
+  /// A key of [overrides] that is not a strict `YYYY-MM-DD` calendar date
+  /// (four-digit year, two-digit month and day, a date that exists) is
+  /// ignored, not an error: the hosts validate the overrides where they
+  /// accept them.
+  DayTypes({
+    Set<int>? nonWorkdayWeekdays,
+    Map<String, DayType> overrides = const {},
+  }) : nonWorkdayWeekdays = nonWorkdayWeekdays == null
+           ? defaultNonWorkdayWeekdays
+           : Set.unmodifiable({
+               for (final day in nonWorkdayWeekdays)
+                 if (day >= 1 && day <= 7) day,
+             }),
+       overrides = Map.unmodifiable({
+         for (final entry in overrides.entries)
+           if (isDateKey(entry.key)) entry.key: entry.value,
+       });
 
-  /// The IANA zone id of the run.
-  final String zone;
-
-  /// The weekend of [zone] as ISO weekdays (1 = Monday to 7 = Sunday).
-  final Set<int> weekendWeekdays;
+  /// The participant's non-workdays as ISO weekdays (1 = Monday to
+  /// 7 = Sunday): their weekly pattern, or [defaultNonWorkdayWeekdays] when
+  /// they have none. Empty when every weekday is a workday. Unmodifiable.
+  final Set<int> nonWorkdayWeekdays;
 
   /// The valid overrides, keyed `YYYY-MM-DD`. Unmodifiable.
   final Map<String, DayType> overrides;
@@ -87,15 +105,36 @@ class DayTypes {
   ///
   /// [localDate] is a wall-clock time as `LocalTimeCodec.toLocal` gives it
   /// (`isUtc` true, the fields are the local time); only its date fields
-  /// (`year`, `month`, `day`, `weekday`) are read. An override wins;
-  /// otherwise a weekend weekday of [zone] is [DayType.nonWorkday] and every
-  /// other weekday is [DayType.workday].
+  /// (`year`, `month`, `day`, `weekday`) are read. An override of the date
+  /// wins; otherwise a weekday in [nonWorkdayWeekdays] is
+  /// [DayType.nonWorkday] and every other weekday is [DayType.workday].
   DayType of(DateTime localDate) {
     final override = overrides[keyOf(localDate)];
     if (override != null) return override;
-    return weekendWeekdays.contains(localDate.weekday)
+    return nonWorkdayWeekdays.contains(localDate.weekday)
         ? DayType.nonWorkday
         : DayType.workday;
+  }
+
+  /// The non-workday weekdays of the wire value [value] (`non_workdays`): an
+  /// unmodifiable set when [value] is a list of distinct whole numbers 1..7
+  /// (a `num` with no fraction counts, so `6.0` is `6`). An empty list gives
+  /// an empty set: every weekday is a workday.
+  ///
+  /// Null for anything else: not a list, an item that is not a number, a
+  /// number with a fraction or outside 1..7, a duplicate. The hosts answer a
+  /// null with their own error.
+  static Set<int>? parseWeekdays(Object? value) {
+    if (value is! List) return null;
+    final out = <int>{};
+    for (final item in value) {
+      if (item is! num || !item.isFinite || item.truncate() != item) {
+        return null;
+      }
+      final day = item.toInt();
+      if (day < 1 || day > 7 || !out.add(day)) return null;
+    }
+    return Set.unmodifiable(out);
   }
 
   /// The override key of the date of [localDate]: `YYYY-MM-DD` of its date

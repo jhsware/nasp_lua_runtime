@@ -1,13 +1,14 @@
 import 'package:nasp_lua_runtime/nasp_lua_runtime.dart';
 import 'package:test/test.dart';
 
-/// Day types (0.16.0), rules 6 and 7: the participant's day of a moment and
-/// what a host keeps from the two scheduling runs of a day-typed rule.
+/// Day types (0.16.0, 0.17.0), rules 6 and 7: the participant's day of a
+/// moment and what a host keeps from the two scheduling runs of a day-typed
+/// rule.
 ///
 /// The rule: wake 07:30 / sleep 23:00 on a workday, wake 09:00 / sleep 01:00
-/// on a non-workday, in Europe/Stockholm (Saturday and Sunday). The days:
-/// Wednesday 2026-12-02, Friday 2026-12-04, Saturday 12-05, Sunday 12-06,
-/// Monday 12-07.
+/// on a non-workday, with the default week (Saturday and Sunday are
+/// non-workdays). The days: Wednesday 2026-12-02, Friday 2026-12-04,
+/// Saturday 12-05, Sunday 12-06, Monday 12-07.
 void main() {
   final schema = Schema.fromJson({
     'type': 'object',
@@ -24,7 +25,7 @@ void main() {
     'wake_time_non_workday': '09:00',
     'sleep_time_non_workday': '01:00',
   };
-  final days = DayTypes(zone: 'Europe/Stockholm');
+  final days = DayTypes();
 
   List<String> merge(
     List<_Beep> workday,
@@ -153,7 +154,6 @@ void main() {
   test('an override makes a Wednesday a non-workday and a Saturday a '
       'workday', () {
     final overridden = DayTypes(
-      zone: 'Europe/Stockholm',
       overrides: {
         '2026-12-02': DayType.nonWorkday,
         '2026-12-05': DayType.workday,
@@ -258,7 +258,7 @@ void main() {
       workday: [satMorning, friLate],
       nonWorkday: [satMorning],
       localTimeOf: (instant) => LocalTimeCodec.toLocal(instant, zone),
-      days: DayTypes(zone: zone),
+      days: DayTypes(),
       rule: rule,
       schema: schema,
     );
@@ -317,7 +317,6 @@ void main() {
 
     test('an override moves the wake time of that date', () {
       final overridden = DayTypes(
-        zone: 'Europe/Stockholm',
         overrides: {'2026-12-02': DayType.nonWorkday}, // a Wednesday
       );
       // Wednesday 08:00: Wednesday is a non-workday (wake 09:00), so the

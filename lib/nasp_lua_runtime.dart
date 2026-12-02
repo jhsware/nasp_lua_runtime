@@ -21,16 +21,14 @@
 ///    wall-clock time in an IANA zone (the tz database of
 ///    `package:timezone`), with the gap and overlap rules. Both hosts use it
 ///    before and after a run (docs/design/time-model.md).
-///  - [weekendWeekdaysOf] — the weekend days of the country of an IANA zone
-///    (ISO weekdays), generated from the CLDR week data and the tzdb
-///    (`bin/generate_weekend_days.dart`). Saturday and Sunday unless the
-///    table says otherwise. Like the tz data, it rides on the tag.
 ///  - Day types (docs/design/day-types.md) — [DayType] (`workday`,
-///    `non_workday`), [DayTypes] (the weekend of the zone plus the
-///    participant's overrides by `YYYY-MM-DD`), [nonWorkdayVariants] (the
-///    `<base>_non_workday` fields of a settings schema), [ruleForDayType]
-///    (the `settings.rule` a script sees on a day of a type; it never holds
-///    a variant key), [hasDayTypedRule] (whether a host needs two
+///    `non_workday`), [DayTypes] (Saturday and Sunday, or the participant's
+///    own non-workday weekdays, plus the overrides by `YYYY-MM-DD`;
+///    [DayTypes.parseWeekdays] reads the wire value `non_workdays`),
+///    [nonWorkdayVariants] (the `<base>_non_workday` fields of a settings
+///    schema), [ruleForDayType] (the `settings.rule` a script sees on a day
+///    of a type; it never holds a variant key), [hasDayTypedRule] (whether a
+///    host needs two
 ///    scheduling runs), [participantDayOf] and [dayTypeAt] (the
 ///    participant's day of a moment, which starts at the wake time: the
 ///    `signals.day_type` of a round), [mergeDayTyped] and
@@ -77,4 +75,3 @@ export 'src/errors.dart';
 export 'src/local_time.dart';
 export 'src/schema.dart';
 export 'src/vm.dart';
-export 'src/weekend_days.dart';
