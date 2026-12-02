@@ -25,15 +25,16 @@
 ///    `non_workday`), [DayTypes] (Saturday and Sunday, or the participant's
 ///    own non-workday weekdays, plus the overrides by `YYYY-MM-DD`;
 ///    [DayTypes.parseWeekdays] reads the wire value `non_workdays`),
-///    [nonWorkdayVariants] (the `<base>_non_workday` fields of a settings
-///    schema), [ruleForDayType] (the `settings.rule` a script sees on a day
-///    of a type; it never holds a variant key), [hasDayTypedRule] (whether a
-///    host needs two
-///    scheduling runs), [participantDayOf] and [dayTypeAt] (the
-///    participant's day of a moment, which starts at the wake time: the
-///    `signals.day_type` of a round), [mergeDayTyped] and
-///    [mergeRegenerateAfter] (what a host keeps from the two runs). A bundle
-///    that declares no variant field runs exactly as before.
+///    [withDayTypeVariants] (`wake_time` and `sleep_time` always have a
+///    non-workday variant; [dayTypedSettingNames]), [nonWorkdayVariants]
+///    (the `<base>_non_workday` fields of a settings schema, declared or
+///    automatic), [ruleForDayType] (the `settings.rule` a script sees on a
+///    day of a type; it never holds a variant key), [hasDayTypedRule]
+///    (whether a host needs two scheduling runs), [participantDayOf] and
+///    [dayTypeAt] (the participant's day of a moment, which starts at the
+///    wake time: the `signals.day_type` of a round), [mergeDayTyped] and
+///    [mergeRegenerateAfter] (what a host keeps from the two runs). A rule
+///    without a non-workday value runs exactly as before.
 ///  - [ScriptError] / [ScriptErrorType] / [ScriptKind] — the cross-host error
 ///    taxonomy (§6.4).
 ///  - The schema types ([Schema], [TypeSpec], [Field], [Constraint]) and the

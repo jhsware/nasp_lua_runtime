@@ -1,5 +1,56 @@
 # Changelog
 
+## 0.17.0
+
+Day types 2 (`docs/design/day-types.md` 1.1; decided 2026-12-02): Saturday
+and Sunday are the non-workdays for everyone, a participant can state their
+own week, and every bundle with `wake_time` / `sleep_time` has the
+non-workday times without declaring them. The names stay `wake_time` and
+`sleep_time`, and the scripts do not change.
+
+**Changed.**
+
+- The default non-workdays are Saturday and Sunday in every zone
+  (`defaultNonWorkdayWeekdays = {6, 7}`), no longer the weekend of the
+  country of the zone of the run.
+- `DayTypes({Set<int>? nonWorkdayWeekdays, Map<String, DayType> overrides})`
+  replaces `DayTypes(zone:, overrides:)`; the fields `zone` and
+  `weekendWeekdays` are gone. The order is: the override of a date, else
+  the participant's week, else the default.
+- `nonWorkdayVariants(schema)` reads the schema with the automatic variants
+  (`withDayTypeVariants`), so `ruleForDayType` and `hasDayTypedRule` see
+  them too.
+
+**Added.**
+
+- The participant's week: `DayTypes.nonWorkdayWeekdays`, ISO weekdays
+  (1 = Monday to 7 = Sunday). Null means the default; an empty set makes
+  every day a workday; a value outside 1..7 is dropped. Unmodifiable.
+- `DayTypes.parseWeekdays(value)`: the wire value `non_workdays` (a list of
+  distinct whole numbers 1..7, an empty list allowed) as a set, or null.
+- `dayTypedSettingNames` (`['wake_time', 'sleep_time']`) and
+  `withDayTypeVariants(schema)`: after each of those fields that is a
+  top-level `string` with `format: time`, a field `<name>_non_workday` when
+  the schema has no field of that name: the base's type and bounds and
+  `participant_editable`, `format: time`, `required: false`,
+  `nullable: true`, no default, and the description "Wake time on
+  non-workdays. Empty = same as workdays." / "Sleep time on non-workdays.
+  Empty = same as workdays.". A declared field of that name always wins.
+
+**Removed.**
+
+- The weekend table: `weekendWeekdaysOf`, `weekendExceptions`,
+  `defaultWeekendWeekdays` (`lib/src/weekend_days.dart`), its generator
+  `bin/generate_weekend_days.dart` and `test/weekend_days_test.dart`.
+
+**Compatibility.** No contract version changes, and no change to the
+validator, the marshaller or `lib/src/schema.dart`. A bundle with
+`wake_time` / `sleep_time` and no non-null variant value in its rule still
+makes one scheduling run with its rule unchanged; one with a variant value
+is now day-typed without declaring anything. Not source compatible with
+0.16.0 (`DayTypes(zone:)` and `weekendWeekdaysOf` are gone): move the
+server and the mobile app to `v0.17.0` together.
+
 ## 0.16.0
 
 Day types: a participant can have a second wake time and sleep time for

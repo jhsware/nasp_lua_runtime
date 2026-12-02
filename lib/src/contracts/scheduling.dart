@@ -34,11 +34,12 @@
 /// Output is an ordered list of tagged trigger times plus an optional
 /// `regenerate_after` hint.
 ///
-/// Day types (0.16.0, docs/design/day-types.md): when the settings schema
-/// declares `_non_workday` variant fields that change the rule, the host
-/// makes two runs, one with the rule of each day type and `signals.day_type`
-/// set, and keeps the triggers of each run on the days of its type
-/// (`mergeDayTyped`). The script is not changed.
+/// Day types (0.16.0, docs/design/day-types.md): when the rule has
+/// `_non_workday` variant values that change it (declared variant fields,
+/// or since 0.17.0 the automatic variants of `wake_time` / `sleep_time`),
+/// the host makes two runs, one with the rule of each day type and
+/// `signals.day_type` set, and keeps the triggers of each run on the days of
+/// its type (`mergeDayTyped`). The script is not changed.
 library;
 
 import '../day_types.dart';

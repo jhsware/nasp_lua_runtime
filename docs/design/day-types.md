@@ -1,20 +1,27 @@
 # nasp_lua_runtime — Day types: workdays and non-workdays
 
-> **Version:** 1.0
-> **Date:** 2026-12-01
-> **Status:** Describes the code as built (runtime 0.16.0, tag `v0.16.0`).
+> **Version:** 1.1
+> **Date:** 2026-12-02
+> **Status:** Describes the code as built (runtime 0.17.0, tag `v0.17.0`).
 > **Authority:** `nasp_waves_server/docs/design/scripting.md` §9.4 (the
 > day-type rules of both hosts). This document describes the part that lives
 > in this package.
+> **Changed in 1.1 (0.17.0):** Saturday and Sunday are the default
+> non-workdays in every zone (the zone-based weekend table is removed); a
+> participant can state their own week; `wake_time` and `sleep_time` have
+> their non-workday variants without a declaration.
 
 ---
 
 ## 1. Purpose
 
 A participant can have a second wake time and sleep time for non-workdays.
-By default the non-workdays are the weekend days of the country the
-participant is in; the participant can change the type of a single day in
-the mobile app.
+By default the non-workdays are Saturday and Sunday, for everyone. The
+participant can set their own week (which weekdays are non-workdays), in the
+mobile app or through the study team, and can still change the type of a
+single day in the mobile app. Every bundle whose settings schema has
+`wake_time` / `sleep_time` has the non-workday times; no bundle has to
+declare them.
 
 The scripts do not change. A script still reads only `wake_time` and
 `sleep_time` from `settings.rule`; the host decides which pair it gets. The
@@ -32,18 +39,21 @@ data, and ride on the tag.
 
 1. **Day type.** A participant's day has a day type: `workday` or
    `non_workday` (the wire strings; `DayType`).
-2. **Default.** A local calendar date is a `non_workday` when its weekday is
-   a weekend day of the country of the zone of the run (§3), else a
-   `workday`. An unknown zone, `UTC` and `Etc/*` use Saturday and Sunday.
-3. **Override.** A map of local date (`YYYY-MM-DD`) to day type; an entry
-   wins over the default (`DayTypes`).
+2. **Default.** Saturday and Sunday are non-workdays and every other weekday
+   is a workday, in every zone (`defaultNonWorkdayWeekdays`, §3).
+3. **The participant's week and single dates.** A participant's week is a
+   set of non-workday weekdays; it replaces the default. An override is a
+   map of local date (`YYYY-MM-DD`) to day type; an entry wins over the week
+   and over the default. So the order is: the date, else the week, else the
+   default (`DayTypes`, §3).
 4. **Variant fields.** In a settings schema, a top-level field named
-   `<base>_non_workday` is the non-workday variant of the declared top-level
-   field `<base>` when both have the same type and format (for example
+   `<base>_non_workday` is the non-workday variant of the top-level field
+   `<base>` when both have the same type and format (for example
    `wake_time_non_workday` for `wake_time`). A `_non_workday` field without
-   such a base is an ordinary field. A bundle opts in by declaring the
-   variant fields; a bundle that declares none behaves exactly as before
-   (§4).
+   such a base is an ordinary field. `wake_time` and `sleep_time`
+   (`dayTypedSettingNames`) have their variant automatically when they are a
+   `string` with `format: time` and the schema declares no field of the
+   variant's name; a declared field always wins (§4).
 5. **The rule a script sees.** `ruleForDayType(rule, schema, type)`: a copy
    of `rule` without any variant key; for `non_workday`, each base takes the
    variant's value when the rule has a non-null one. Without a schema, or
@@ -71,106 +81,85 @@ data, and ride on the tag.
    round, and their `settings.rule` is the rule of that type. Additive: no
    contract version changes (§7).
 
-## 3. The weekend table
+## 3. The week (rules 2 and 3)
 
-`weekendWeekdaysOf(String zone) -> Set<int>` (`lib/src/weekend_days.dart`)
-gives the weekend of the country of an IANA zone as ISO weekdays, 1 = Monday
-to 7 = Sunday (the numbering of `local_time(ts).weekday` and of Dart's
-`DateTime.weekday`). The set is unmodifiable.
+The weekdays are ISO weekdays, 1 = Monday to 7 = Sunday: the numbering of
+`local_time(ts).weekday` and of Dart's `DateTime.weekday`.
 
-The data is a `const Map<String, Set<int>> weekendExceptions` that holds
-only the zones whose weekend is not Saturday and Sunday. Every other id
-gives `defaultWeekendWeekdays` (`{6, 7}`): a zone with a Saturday-Sunday
-weekend, an unknown id, the empty string, `UTC` and `Etc/*`. The id is
-matched exactly (case-sensitive, no trimming), as `LocalTimeCodec` matches
-it. The lookup does not load the tz database.
+- `const Set<int> defaultNonWorkdayWeekdays = {6, 7}`: the non-workdays of a
+  participant who has no week of their own, in every zone.
+- `DayTypes({Set<int>? nonWorkdayWeekdays, Map<String, DayType> overrides =
+  const {}})`:
+  - `nonWorkdayWeekdays` null: the participant has no week, and the field
+    `nonWorkdayWeekdays` is `defaultNonWorkdayWeekdays`. Otherwise the field
+    is an unmodifiable copy of the values that are 1..7 (another value is
+    dropped). An empty set is a week too: every weekday is a workday.
+  - `overrides`: an unmodifiable copy of the entries whose key is a strict
+    `YYYY-MM-DD` date that exists; another key (`2026-12-5`, `2026-02-30`,
+    ...) is ignored, not an error: the hosts validate the overrides where
+    they accept them.
+  - `of(localDate)`: the override of the date, else `non_workday` when the
+    weekday is in `nonWorkdayWeekdays`, else `workday`. Only the date
+    fields are read.
+- `static Set<int>? DayTypes.parseWeekdays(Object? value)`: the wire value
+  `non_workdays`. A `List` of distinct whole numbers 1..7 gives an
+  unmodifiable set (a `num` without a fraction counts, so `6.0` is `6`); an
+  empty list gives an empty set. Anything else gives null: not a list (a
+  string `"6,7"`, a number, a map, a set), an item that is not a number, a
+  number with a fraction or outside 1..7, a duplicate. A host answers a
+  null with its own error (the server with a `400`).
 
-**The sources.** The file is generated, not typed, by
-`bin/generate_weekend_days.dart` from:
-
-| source | version | URL |
-|---|---|---|
-| CLDR supplemental week data (`weekendStart`, `weekendEnd`) | `49.0.0` | `https://raw.githubusercontent.com/unicode-org/cldr-json/49.0.0/cldr-json/cldr-core/supplemental/weekData.json` |
-| IANA tzdb `zone1970.tab` (zone → country codes) | `2026e` | `https://raw.githubusercontent.com/eggert/tz/2026e/zone1970.tab` |
-| IANA tzdb `backward` (link names) | `2026e` | `https://raw.githubusercontent.com/eggert/tz/2026e/backward` |
-
-tzdb 2026e is the tz data of `package:timezone` 0.11.2, the database that
-`LocalTimeCodec` loads, so the zone names of the table and of the codec
-agree (a test checks that every key is a valid zone of the codec). The
-header of `lib/src/weekend_days.dart` records the versions and URLs.
-
-**The join.**
-
-1. The weekend of a territory runs from its `weekendStart` to its
-   `weekendEnd`, inclusive, forward through the week. A territory without a
-   value takes the value of the world (`001`: `sat`, `sun`), separately for
-   the start and the end. `weekendStart == weekendEnd` is a one-day weekend
-   (`IN` has `weekendStart: sun` and no end, so `{7}`; `IR` is `fri`/`fri`,
-   so `{5}`).
-2. The country of a zone is the **first** country code of its line in
-   `zone1970.tab`.
-3. A link name of `backward` takes the weekend of its target zone.
-   `package:timezone` stores a link as a location of its own name and knows
-   no canonical name, so the table lists the link names of the exception
-   zones itself. A link name therefore gives the answer of its canonical
-   zone.
-
-**The table of 0.16.0**: 13 zones and 10 link names.
-
-| zone | country | weekend | link names |
-|---|---|---|---|
-| `Africa/Algiers` | DZ | {5, 6} | |
-| `Africa/Cairo` | EG | {5, 6} | `Egypt` |
-| `Africa/Khartoum` | SD | {5, 6} | |
-| `Africa/Tripoli` | LY | {5, 6} | `Libya` |
-| `Asia/Amman` | JO | {5, 6} | |
-| `Asia/Baghdad` | IQ | {5, 6} | |
-| `Asia/Damascus` | SY | {5, 6} | |
-| `Asia/Jerusalem` | IL | {5, 6} | `Asia/Tel_Aviv`, `Israel` |
-| `Asia/Kabul` | AF | {4, 5} | |
-| `Asia/Kolkata` | IN | {7} | `Asia/Calcutta` |
-| `Asia/Qatar` | QA | {5, 6} | `Asia/Bahrain` |
-| `Asia/Riyadh` | SA | {5, 6} | `Asia/Aden`, `Asia/Kuwait`, `Antarctica/Syowa` |
-| `Asia/Tehran` | IR | {5} | `Iran` |
-
-A consequence of rule 2 of the join: a zone shared by several countries
-takes the weekend of the first one. `Asia/Muscat` (Oman, `fri`/`sat` in
-CLDR) is a link of `Asia/Dubai`, whose first country is `AE` (no CLDR
-entry, so Saturday and Sunday); `Africa/Kampala` (Uganda, `sun`) is a link
-of `Africa/Nairobi` (`KE`). Both give `{6, 7}`. A participant there can
-override single days (rule 3).
-
-**Regenerating.** Download the three files at the new versions (do not add
-them to the package), then
-
-```sh
-dart run bin/generate_weekend_days.dart <weekData.json> <zone1970.tab> \
-    <backward> <cldr-version> <tzdb-version> > lib/src/weekend_days.dart
-dart format lib/src/weekend_days.dart
-```
-
-The generator checks that `weekData.json` is of the major CLDR version
-given. A new table comes with a new runtime tag. Like the tz data, the table
-rides on the tag: the server and the phone that pin the same tag read the
-same weekends.
+**Why the zone table was removed.** Runtime 0.16.0 took the default from the
+country of the zone of the run (a table generated from the CLDR week data
+and the tzdb). The product decision of 2026-12-02 is one default for
+everyone, Saturday and Sunday, with the participant stating their own week
+when it differs. A zone says little about a participant's working week, and
+a table that guessed it would disagree with the week the participant
+states. The table, its generator and its test are gone.
 
 ## 4. Variant fields and the rule a script sees (rules 4 and 5)
 
-A bundle opts in by declaring the variants in its `settings_schema`:
+A bundle that declares `wake_time` and `sleep_time` as `HH:mm` times:
 
 ```json
-{"name": "wake_time", "type": {"type": "string"}, "required": true, "nullable": false, "format": "time", "participant_editable": true},
-{"name": "sleep_time", "type": {"type": "string"}, "required": true, "nullable": false, "format": "time", "participant_editable": true},
-{"name": "wake_time_non_workday", "type": {"type": "string"}, "required": false, "nullable": true, "format": "time", "participant_editable": true},
-{"name": "sleep_time_non_workday", "type": {"type": "string"}, "required": false, "nullable": true, "format": "time", "participant_editable": true}
+{"name": "wake_time", "type": {"type": "string"}, "required": true, "nullable": false, "constraint": {"min": "05:00", "max": "11:00"}, "format": "time", "participant_editable": true},
+{"name": "sleep_time", "type": {"type": "string"}, "required": true, "nullable": false, "format": "time", "participant_editable": true}
 ```
 
+has, by `withDayTypeVariants(schema)`, the schema
+
+```json
+{"name": "wake_time", ...},
+{"name": "wake_time_non_workday", "type": {"type": "string"}, "required": false, "nullable": true, "constraint": {"min": "05:00", "max": "11:00"}, "description": "Wake time on non-workdays. Empty = same as workdays.", "format": "time", "participant_editable": true},
+{"name": "sleep_time", ...},
+{"name": "sleep_time_non_workday", "type": {"type": "string"}, "required": false, "nullable": true, "description": "Sleep time on non-workdays. Empty = same as workdays.", "format": "time", "participant_editable": true}
+```
+
+- `const List<String> dayTypedSettingNames = ['wake_time', 'sleep_time']`:
+  the settings that always have a non-workday variant. The names are fixed
+  (the start of a participant's day is `wake_time`, §5).
+- `Schema? withDayTypeVariants(Schema? schema)`: for each name of
+  `dayTypedSettingNames`, in that order, the first top-level field of that
+  name qualifies when its `type.type` is `string` and its `format` is
+  `time`. When it qualifies and the schema has no top-level field named
+  `<name>_non_workday` (of any type), a field is added directly after the
+  base: that name, the base's `type`, `required: false`, `nullable: true`,
+  the base's `constraint`, `format: time`, the base's `participant_editable`,
+  no `default`, no `from_question`, and the description above. Nothing is
+  added for a base of another type or format, for a nested field, or when a
+  field of the variant's name is declared; a declared field of another type
+  or format then blocks the automatic one and is not a variant (it passes
+  to the script as an ordinary field). The result is `schema` itself when
+  nothing is added, else a new `Schema` with the fields in order; null for
+  null. The added fields pass `Schema.fromJson` (`participant_editable` is
+  valid on a `string` with `format: time`).
 - `nonWorkdayVariants(Schema? schema) -> Map<String, String>`: base name to
-  variant name, in the order of the variant fields. A top-level field
-  `X_non_workday` counts when `X` is a declared top-level field with the
-  same type kind (`TypeSpec.type`) and the same `Field.format`. Any kind of
-  field can have a variant (a `time` string, an `int`, a `time_span`
-  object, ...). Empty for a null schema. `Field` has no new state.
+  variant name, in the order of the variant fields of
+  `withDayTypeVariants(schema)`, so the declared and the automatic ones. A
+  top-level field `X_non_workday` counts when `X` is a top-level field with
+  the same type kind (`TypeSpec.type`) and the same `Field.format`. Any kind
+  of field can have a declared variant (a `time` string, an `int`, a
+  `time_span` object, ...). Empty for a null schema.
 - `ruleForDayType(rule, schema, type) -> Map<String, Object?>`: always a new
   map (a shallow copy); `rule` is never changed.
   - Every variant key is left out, for both types.
@@ -179,22 +168,21 @@ A bundle opts in by declaring the variants in its `settings_schema`:
   - The keys keep the order of `rule`. A base that `rule` lacks, with a
     non-null variant, takes the place of the variant on a non-workday.
   - An ordinary `_non_workday` field (no matching base) passes through.
-  - Without a schema, or with a schema that declares no variant, the result
-    equals `rule`.
+  - Without a schema, or with a schema without a variant (declared or
+    automatic), the result equals `rule`.
 - `hasDayTypedRule(rule, schema) -> bool`: true when the two results of
   `ruleForDayType` differ. The comparison is structural (maps by their
   entries in any order, lists element by element) and an `int` is never
   equal to a `double`, because a script sees the difference. False without
-  variants.
+  variants, and false for a rule without a non-null variant value.
 
-With the rule `{wake_time: 07:30, wake_time_non_workday: 09:00, sleep_time:
-23:00, sleep_time_non_workday: 01:00, beeps: 6}`:
+With the rule `{wake_time: 07:30, sleep_time: 23:00, wake_time_non_workday:
+09:00}` and the schema above:
 
 | type | the rule a script sees |
 |---|---|
-| `workday` | `{wake_time: 07:30, sleep_time: 23:00, beeps: 6}` |
-| `non_workday` | `{wake_time: 09:00, sleep_time: 01:00, beeps: 6}` |
-
+| `workday` | `{wake_time: 07:30, sleep_time: 23:00}` |
+| `non_workday` | `{wake_time: 09:00, sleep_time: 23:00}` |
 ## 5. The day of a moment (rule 6)
 
 The wake time of a rule is its key `wake_time` as strict `HH:mm` (two digits
@@ -225,20 +213,18 @@ Sunday non-workdays:
 | Monday 07:29 | Sunday | `non_workday` |
 | Monday 07:30 | Monday | `workday` |
 
-`DayTypes({required String zone, Map<String, DayType> overrides})` holds
-rules 2 and 3: `of(localDate)` reads only the date fields; an override wins.
-An override key that is not a strict `YYYY-MM-DD` date that exists
-(`2026-12-5`, `2026-02-30`, ...) is ignored, not an error: the hosts
-validate the overrides where they accept them. `DayTypes.keyOf(date)` gives
-the key of a date.
+`DayTypes` (§3) holds rules 2 and 3: `of(localDate)` reads only the date
+fields. `DayTypes.keyOf(date)` gives the override key of a date.
 
 ## 6. Day-typed scheduling (rule 7)
 
 The host procedure for one scheduling run:
 
 1. Resolve `rule` (with the variant keys) and the bundle's settings
-   `schema`, and build `days = DayTypes(zone: <zone of the run>, overrides:
-   <the participant's overrides>)`.
+   `schema`, and build `days = DayTypes(nonWorkdayWeekdays: <the
+   participant's week, or null>, overrides: <the participant's
+   overrides>)`. The host passes the schema as the bundle declares it; the
+   functions add the automatic variants themselves.
 2. When `hasDayTypedRule(rule, schema)` is false, make one run, as before,
    with `settings.rule = ruleForDayType(rule, schema, DayType.workday)` (the
    rule without variant keys) and no `signals.day_type`.
@@ -311,25 +297,24 @@ at 2. A host that knows no day types sends no `day_type`.
 All exported from `package:nasp_lua_runtime/nasp_lua_runtime.dart`:
 
 ```dart
-// lib/src/weekend_days.dart (generated)
-const Set<int> defaultWeekendWeekdays; // {6, 7}
-const Map<String, Set<int>> weekendExceptions;
-Set<int> weekendWeekdaysOf(String zone);
-
 // lib/src/day_types.dart (rules 1-5)
 enum DayType { workday('workday'), nonWorkday('non_workday');
   final String wire; static DayType? tryParse(Object? value); }
 final List<String> dayTypeWireValues; // ['workday', 'non_workday']
 const String nonWorkdaySuffix = '_non_workday';
+const Set<int> defaultNonWorkdayWeekdays = {6, 7};
 class DayTypes {
-  DayTypes({required String zone, Map<String, DayType> overrides = const {}});
-  final String zone;
-  final Set<int> weekendWeekdays;
+  DayTypes({Set<int>? nonWorkdayWeekdays,
+      Map<String, DayType> overrides = const {}});
+  final Set<int> nonWorkdayWeekdays; // the week or the default, unmodifiable
   final Map<String, DayType> overrides; // the valid keys, unmodifiable
   DayType of(DateTime localDate);
+  static Set<int>? parseWeekdays(Object? value);
   static String keyOf(DateTime localDate);
   static bool isDateKey(String key);
 }
+const List<String> dayTypedSettingNames = ['wake_time', 'sleep_time'];
+Schema? withDayTypeVariants(Schema? schema);
 Map<String, String> nonWorkdayVariants(Schema? schema);
 Map<String, Object?> ruleForDayType(
     Map<String, Object?> rule, Schema? schema, DayType type);
@@ -351,23 +336,34 @@ DateTime? mergeRegenerateAfter(DateTime? workday, DateTime? nonWorkday);
 
 ## 9. Compatibility
 
-Additive. No contract version changes, no change to the validator, the
-marshaller, the sandbox or `lib/src/schema.dart`. A bundle that declares no
-variant field runs exactly as on 0.15.0: `ruleForDayType` returns its rule
-unchanged, `hasDayTypedRule` is false, so a host makes one run, and
-`signals.day_type` is optional. The weekend table rides on the tag like the
-tz data: the server and the phone must pin the same tag.
+No contract version changes, no change to the validator, the marshaller,
+the sandbox or `lib/src/schema.dart`. A rule without a non-null variant
+value runs exactly as on 0.15.0: `ruleForDayType` returns it unchanged,
+`hasDayTypedRule` is false, so a host makes one run, and
+`signals.day_type` is optional. A bundle with `wake_time` / `sleep_time`
+whose rule has a non-null `wake_time_non_workday` or
+`sleep_time_non_workday` is day-typed without declaring anything.
+
+0.17.0 is **not source compatible** with 0.16.0: `DayTypes(zone:)`,
+`DayTypes.zone`, `DayTypes.weekendWeekdays`, `weekendWeekdaysOf`,
+`weekendExceptions` and `defaultWeekendWeekdays` are gone. The day-type
+rules ride on the tag: the server and the phone must pin the same tag, so
+both move to `v0.17.0` together.
 
 ## 10. The tests
 
-- `test/weekend_days_test.dart`: Saturday-Sunday zones; the exceptions
-  against CLDR 49 (Friday-Saturday, Thursday-Friday, one-day weekends);
-  link names equal their canonical zone (including `Asia/Muscat` =
-  `Asia/Dubai`); unknown ids, `UTC`, `Etc/*`; the table holds no
-  `{6, 7}` entry and only zones of the codec's tz database.
-- `test/day_types_test.dart`: rules 1-5 (the default over a full week in
-  four zones, the overrides and malformed keys, the variants, the rule of
-  each type, the input map unchanged, `hasDayTypedRule`).
+- `test/day_types_test.dart`: rules 1-3 (the default over a full week, the
+  participant's week, an empty week, values outside 1..7, the copies are
+  unmodifiable, `parseWeekdays`, the overrides over the default and over a
+  week in both directions, malformed keys).
+- `test/day_type_variants_test.dart`: rules 4 and 5 (declared and
+  automatic variants, the rule of each type, the input map unchanged,
+  `hasDayTypedRule`).
+- `test/day_type_automatic_variants_test.dart`: `withDayTypeVariants` (the
+  added fields, their place and their wire shape, the round trip through
+  `Schema.fromJson`, a declared variant wins, a base of another type or
+  format or a nested one gets none, the same instance when nothing is
+  added).
 - `test/day_typed_merge_test.dart`: rules 6-7 by the examples of §5 and §6,
   a Friday-to-Monday span, the overrides, a rule without `wake_time`, an
   invalid `wake_time`, the order of equal times, instants converted with
@@ -376,17 +372,17 @@ tz data: the server and the phone must pin the same tag.
   (absent, both values, null, invalid values, the descriptor, the contract
   versions).
 
-## 11. Differences from the task
+## 11. Differences from the tasks
 
-- **The generator** is `bin/generate_weekend_days.dart`, next to
-  `bin/print_contracts.dart`, not under `tool/`.
-- **Link names** are in the table: `package:timezone` gives no canonical
-  name for a link (each link is a location of its own name), so the
-  generator also reads `backward`.
-- **`signals.day_type`** is `TypeSpec.enumeration` (descriptor type
-  `enum`), the mechanism the contracts already use for an enumeration of
-  strings (`trigger.type`); the schema has no enum constraint on a
+- **`signals.day_type`** (0.16.0) is `TypeSpec.enumeration` (descriptor
+  type `enum`), the mechanism the contracts already use for an enumeration
+  of strings (`trigger.type`); the schema has no enum constraint on a
   `string`.
-- **Extra public names**: `dayTypeWireValues`, `DayTypes.zone`,
-  `DayTypes.weekendWeekdays`, `DayTypes.overrides`, `DayTypes.isDateKey`,
-  `defaultWeekendWeekdays`, `weekendExceptions`.
+- **Extra public names**: `dayTypeWireValues`, `DayTypes.overrides`,
+  `DayTypes.isDateKey`.
+- **`parseWeekdays`** (0.17.0) takes a `List` only: a Dart `Set` gives
+  null, since a JSON value is never a set.
+- **The tests of rules 4 and 5** (0.17.0) moved from
+  `test/day_types_test.dart` to `test/day_type_variants_test.dart`, and the
+  automatic variants have their own file, to keep each file under 500
+  lines.
