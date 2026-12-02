@@ -13,8 +13,10 @@
 ///     default; an override of a single local date (`YYYY-MM-DD`) wins over
 ///     both ([DayTypes]).
 ///  4. Variant fields: in a settings schema, a field `<base>_non_workday` is
-///     the non-workday variant of the declared field `<base>` when both have
-///     the same type and format ([nonWorkdayVariants]).
+///     the non-workday variant of the field `<base>` when both have the same
+///     type and format ([nonWorkdayVariants]). `wake_time` and `sleep_time`
+///     have one even when the schema does not declare it
+///     ([dayTypedSettingNames], [withDayTypeVariants]).
 ///  5. The rule a script sees: [ruleForDayType].
 ///
 /// Rules 6 and 7 (the day of a moment and the day-typed merge of two
@@ -159,19 +161,86 @@ class DayTypes {
   static final RegExp _dateKey = RegExp(r'^(\d{4})-(\d{2})-(\d{2})$');
 }
 
-/// The non-workday variants that [schema] declares (rule 4): base field
-/// name to variant field name, in the order of the variant fields in the
-/// schema. Empty for a null schema.
+/// The settings that always have a non-workday variant (rule 4): a schema
+/// that declares one of them as a top-level `string` field with
+/// `format: time` gets the variant `<name>_non_workday` without declaring
+/// it ([withDayTypeVariants]). The names are fixed: the start of a
+/// participant's day is `wake_time` (`day_typed_merge.dart`).
+const List<String> dayTypedSettingNames = ['wake_time', 'sleep_time'];
+
+/// The description of the automatic variant of each name of
+/// [dayTypedSettingNames].
+const Map<String, String> _automaticVariantDescriptions = {
+  'wake_time': 'Wake time on non-workdays. Empty = same as workdays.',
+  'sleep_time': 'Sleep time on non-workdays. Empty = same as workdays.',
+};
+
+/// [schema] with the automatic non-workday variants of
+/// [dayTypedSettingNames] (rule 4). Null for null.
+///
+/// A top-level field named in [dayTypedSettingNames] qualifies when it is a
+/// `string` with `format: time`. When it qualifies and [schema] has no
+/// top-level field `<name>_non_workday` (of any type: a declared field
+/// always wins), a field of that name is added directly after the base:
+/// the base's type, `format: time`, `required: false`, `nullable: true`,
+/// the base's [Field.constraint] and [Field.participantEditable], no
+/// default, no `from_question`, and the description "Wake time on
+/// non-workdays. Empty = same as workdays." (or "Sleep time on …").
+///
+/// Returns [schema] itself when nothing is added, else a new [Schema] with
+/// the fields in order. [schema] is never changed.
+Schema? withDayTypeVariants(Schema? schema) {
+  if (schema == null) return null;
+  final names = {for (final field in schema.fields) field.name};
+  final variantAfter = Map<Field, Field>.identity();
+  for (final name in dayTypedSettingNames) {
+    final variantName = '$name$nonWorkdaySuffix';
+    if (names.contains(variantName)) continue;
+    final base = schema.fields.where((field) => field.name == name).firstOrNull;
+    if (base == null ||
+        base.type.type != SchemaType.string ||
+        base.format != Field.formatTime) {
+      continue;
+    }
+    variantAfter[base] = Field(
+      variantName,
+      base.type,
+      required: false,
+      nullable: true,
+      constraint: base.constraint,
+      description: _automaticVariantDescriptions[name],
+      format: Field.formatTime,
+      participantEditable: base.participantEditable,
+    );
+  }
+  if (variantAfter.isEmpty) return schema;
+  return Schema(
+    List.unmodifiable([
+      for (final field in schema.fields) ...[
+        field,
+        if (variantAfter[field] case final variant?) variant,
+      ],
+    ]),
+  );
+}
+
+/// The non-workday variants of [schema] (rule 4), declared or automatic:
+/// base field name to variant field name, in the order of the variant
+/// fields in `withDayTypeVariants(schema)`. Empty for a null schema.
 ///
 /// A top-level field `X_non_workday` is the variant of `X` only when `X` is
-/// a declared top-level field with the same type kind ([TypeSpec.type]) and
-/// the same [Field.format]. A `_non_workday` field without such a base is an
-/// ordinary field and passes to the script as before.
+/// a top-level field with the same type kind ([TypeSpec.type]) and the same
+/// [Field.format]. A `_non_workday` field without such a base is an
+/// ordinary field and passes to the script as before. The automatic
+/// variants of [dayTypedSettingNames] always match their base; a declared
+/// `wake_time_non_workday` or `sleep_time_non_workday` that does not match
+/// blocks the automatic one and is not a variant.
 Map<String, String> nonWorkdayVariants(Schema? schema) {
-  if (schema == null) return const {};
-  final byName = {for (final field in schema.fields) field.name: field};
+  final full = withDayTypeVariants(schema);
+  if (full == null) return const {};
+  final byName = {for (final field in full.fields) field.name: field};
   final out = <String, String>{};
-  for (final field in schema.fields) {
+  for (final field in full.fields) {
     final name = field.name;
     if (!name.endsWith(nonWorkdaySuffix)) continue;
     final baseName = name.substring(0, name.length - nonWorkdaySuffix.length);
@@ -193,8 +262,9 @@ Map<String, String> nonWorkdayVariants(Schema? schema) {
 ///
 /// The keys keep the order of [rule]; a variant key is left out, and a base
 /// that [rule] lacks takes the place of its variant. Without a schema, or
-/// with a schema that declares no variant, the result equals [rule]. [rule]
-/// is never changed.
+/// with a schema without a variant (declared or automatic,
+/// [nonWorkdayVariants]), the result equals [rule]. [rule] is never
+/// changed.
 Map<String, Object?> ruleForDayType(
   Map<String, Object?> rule,
   Schema? schema,
