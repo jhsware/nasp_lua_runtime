@@ -66,7 +66,10 @@ void main() {
       input.add(1);
       expect(days.nonWorkdayWeekdays, {6});
       expect(() => days.nonWorkdayWeekdays.add(2), throwsUnsupportedError);
-      expect(() => DayTypes().nonWorkdayWeekdays.add(1), throwsUnsupportedError);
+      expect(
+        () => DayTypes().nonWorkdayWeekdays.add(1),
+        throwsUnsupportedError,
+      );
     });
 
     test('only the date is read, not the clock time', () {
