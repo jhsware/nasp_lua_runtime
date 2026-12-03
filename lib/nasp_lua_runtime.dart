@@ -30,11 +30,12 @@
 ///    (the `<base>_non_workday` fields of a settings schema, declared or
 ///    automatic), [ruleForDayType] (the `settings.rule` a script sees on a
 ///    day of a type; it never holds a variant key), [hasDayTypedRule]
-///    (whether a host needs two scheduling runs), [participantDayOf] and
+///    (whether the rules of the two day types differ), [schedulingDays]
+///    (the `signals.days` of a scheduling input: every day of the horizon
+///    with its type and rule, for one run), [participantDayOf] and
 ///    [dayTypeAt] (the participant's day of a moment, which starts at the
-///    wake time: the `signals.day_type` of a round), [mergeDayTyped] and
-///    [mergeRegenerateAfter] (what a host keeps from the two runs). A rule
-///    without a non-workday value runs exactly as before.
+///    wake time: the `signals.day_type` of a round). A rule without a
+///    non-workday value gives every day the same rule.
 ///  - [ScriptError] / [ScriptErrorType] / [ScriptKind] — the cross-host error
 ///    taxonomy (§6.4).
 ///  - The schema types ([Schema], [TypeSpec], [Field], [Constraint]) and the
@@ -59,11 +60,15 @@
 ///    Every kind takes a `seed`: required on `question_selection`,
 ///    `follow_up`, `question_follow_up` and `question_dynamic`, optional on
 ///    `scheduling`.
-///    Every kind's `signals` takes the optional `day_type` (0.16.0,
-///    additive; [dayTypeWireValues]: `workday` or `non_workday`): on
-///    `scheduling` the type of the run, on the other kinds the type of the
-///    participant's day of the round ([dayTypeAt]), with the `settings.rule`
-///    of that type. A host that knows no day types leaves it out.
+///    The `scheduling` input (contract 4, 0.18.0) has the required
+///    `signals.days`: one entry per local date from yesterday through
+///    `now` + `horizon_days`, with `date`, `midnight`, `day_type` and the
+///    `rule` of that date ([schedulingDays]); `settings.rule` is the workday
+///    rule and the host makes one run. Every other kind's `signals` takes
+///    the optional `day_type` (0.16.0, additive; [dayTypeWireValues]:
+///    `workday` or `non_workday`): the type of the participant's day of the
+///    round ([dayTypeAt]), with the `settings.rule` of that type. A host
+///    that knows no day types leaves it out.
 ///    Every timestamp of every contract is local epoch seconds in the zone
 ///    of the run; the host converts with [LocalTimeCodec]. The `follow_up`
 ///    output is `{trigger_at, tag}` or `{trigger_in_seconds, tag}`.

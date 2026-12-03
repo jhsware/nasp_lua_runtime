@@ -1,4 +1,4 @@
-/// Day types (runtime 0.17.0; docs/design/day-types.md): the type of a
+/// Day types (runtime 0.18.0; docs/design/day-types.md): the type of a
 /// participant's day, `workday` or `non_workday`, and the settings a script
 /// sees for each type. Both hosts call these functions, so the server's
 /// simulation and the phone decide the same way.
@@ -19,8 +19,9 @@
 ///     ([dayTypedSettingNames], [withDayTypeVariants]).
 ///  5. The rule a script sees: [ruleForDayType].
 ///
-/// Rules 6 and 7 (the day of a moment and the day-typed merge of two
-/// scheduling runs) are in `day_typed_merge.dart`.
+/// Rule 6 (the day of a moment) is in `day_typed_merge.dart`. Rule 7 (the
+/// scheduling input lists every day of the horizon with its type and rule;
+/// one run) is in `scheduling_days.dart`.
 library;
 
 import 'schema.dart';
@@ -165,7 +166,7 @@ class DayTypes {
 /// that declares one of them as a top-level `string` field with
 /// `format: time` gets the variant `<name>_non_workday` without declaring
 /// it ([withDayTypeVariants]). The names are fixed: the start of a
-/// participant's day is `wake_time` (`day_typed_merge.dart`).
+/// participant's day is `wake_time` (rule 6, `participantDayOf`).
 const List<String> dayTypedSettingNames = ['wake_time', 'sleep_time'];
 
 /// The description of the automatic variant of each name of
@@ -294,11 +295,12 @@ Map<String, Object?> ruleForDayType(
   return out;
 }
 
-/// True when the rules of the two day types differ (rule 5), so that a host
-/// has to make two scheduling runs (rule 7). The two results of
-/// [ruleForDayType] are compared structurally: maps by their entries (in
-/// any order), lists element by element, an `int` never equal to a
-/// `double`.
+/// True when the rules of the two day types differ (rule 5). The hosts
+/// report it as `day_typed`; it no longer decides how a host runs the
+/// scheduling part (contract 4 makes one run with `signals.days`, rule 7).
+/// The two results of [ruleForDayType] are compared structurally: maps by
+/// their entries (in any order), lists element by element, an `int` never
+/// equal to a `double`.
 bool hasDayTypedRule(Map<String, Object?> rule, Schema? schema) {
   if (nonWorkdayVariants(schema).isEmpty) return false;
   return !_jsonEquals(
