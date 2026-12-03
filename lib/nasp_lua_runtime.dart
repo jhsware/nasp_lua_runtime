@@ -75,4 +75,5 @@ export 'src/day_types.dart';
 export 'src/errors.dart';
 export 'src/local_time.dart';
 export 'src/schema.dart';
+export 'src/scheduling_days.dart';
 export 'src/vm.dart';
