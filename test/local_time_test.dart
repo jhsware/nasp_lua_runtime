@@ -278,6 +278,13 @@ end
         'signals': <String, Object?>{
           'participant_id': 'p1',
           'enrolment_date': iso(DateTime.utc(2026, 10, 1)),
+          'days': schedulingDays(
+            nowLocal: localNow,
+            horizonDays: 7,
+            days: DayTypes(),
+            rule: const <String, Object?>{},
+            schema: null,
+          ),
         },
         'now': iso(localNow),
       };

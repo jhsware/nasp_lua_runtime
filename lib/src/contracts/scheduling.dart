@@ -11,14 +11,16 @@
 ///  - `settings` — the resolved script settings: the same object the
 ///    `nasp_scheduling` domain versions (its `rule` is opaque JSON). A
 ///    participant-scope override wins over the study-scope settings.
+///    `settings.rule` is the workday rule (no `_non_workday` variant key);
+///    the values that depend on the day come from `signals.days[i].rule`.
 ///  - `signals` — participant-specific data the script analyses. Today the
 ///    participant's identity (`participant_id`), `enrolment_date`, the
 ///    moment the participant enrolled (a local time with a clock time, not
 ///    midnight of a date; a script can schedule relative to it, for example
-///    `add_seconds(input.signals.enrolment_date, 300)`), and the optional
-///    `day_type` of the run (`workday` or `non_workday`, 0.16.0); later
-///    device telemetry such as location and usage (additive). Anything
-///    participant-specific is a signal.
+///    `add_seconds(input.signals.enrolment_date, 300)`), and the `days` of
+///    the planning horizon (contract 4, below); later device telemetry such
+///    as location and usage (additive). Anything participant-specific is a
+///    signal.
 ///  - top-level — invocation values from the host: the wall-clock `now` and
 ///    an optional `seed` for host-provided randomness.
 ///
@@ -34,12 +36,19 @@
 /// Output is an ordered list of tagged trigger times plus an optional
 /// `regenerate_after` hint.
 ///
-/// Day types (0.16.0, docs/design/day-types.md): when the rule has
-/// `_non_workday` variant values that change it (declared variant fields,
-/// or since 0.17.0 the automatic variants of `wake_time` / `sleep_time`),
-/// the host makes two runs, one with the rule of each day type and
-/// `signals.day_type` set, and keeps the triggers of each run on the days of
-/// its type (`mergeDayTyped`). The script is not changed.
+/// Day types (contract 4, 0.18.0, docs/design/day-types.md rule 7):
+/// `signals.days` lists every local date of the planning horizon, from the
+/// day before the date of `now` through the date of `now` +
+/// `study.horizon_days` (`horizon_days + 2` entries, ascending). Yesterday is
+/// in the list because a participant's day that started yesterday can still
+/// be running after midnight. Each entry has the `date` (`YYYY-MM-DD`), its
+/// `midnight` (local epoch seconds of 00:00), the participant's `day_type`
+/// of that date (`workday` or `non_workday`) and the `rule` of that date
+/// (`ruleForDayType`: `wake_time`, `sleep_time` and every declared
+/// `<name>_non_workday` variant resolved). A script places the triggers of
+/// a day with `at_clock(day.midnight, day.rule.wake_time)` and varies on
+/// `day.day_type`. The host builds the list with `schedulingDays` and makes
+/// exactly one run.
 library;
 
 import '../day_types.dart';
@@ -54,7 +63,10 @@ import '../schema.dart';
 /// 3 (0.13.0): every timestamp is local epoch seconds in the zone of the run;
 /// `study.timezone` renamed `zone`.
 /// 3 (0.16.0): optional `signals.day_type` added — additive, no bump.
-const int schedulingContractVersion = 3;
+/// 4 (0.18.0): required `signals.days` (date, midnight, day_type, rule per
+/// local date from yesterday through now + horizon_days); `signals.day_type`
+/// removed; the host makes one run.
+const int schedulingContractVersion = 4;
 
 /// The global Lua function the runtime invokes: `schedule(input) -> output`.
 const String schedulingEntrypoint = 'schedule';
@@ -80,8 +92,12 @@ TypeSpec resolvedSettingsSpec() => TypeSpec.object([
 ///
 /// Every timestamp of the input and of the output is local epoch seconds in
 /// the zone of the run (`study.zone`; `time-model.md` R5): `window.start`,
-/// `window.end`, `signals.enrolment_date`, `now`, `triggers[].trigger_at`
-/// and `regenerate_after`.
+/// `window.end`, `signals.enrolment_date`, `signals.days[].midnight`, `now`,
+/// `triggers[].trigger_at` and `regenerate_after`.
+///
+/// An input key the descriptor does not declare is dropped by the validator,
+/// not refused: a `signals.day_type` sent by a host of contract 3 never
+/// reaches the script.
 final ContractDescriptor schedulingContract = ContractDescriptor(
   kind: ScriptKind.scheduling,
   entrypoint: schedulingEntrypoint,
@@ -138,16 +154,30 @@ final ContractDescriptor schedulingContract = ContractDescriptor(
         // The moment of enrolment, with its clock time. Local epoch seconds
         // in the zone of the run.
         Field('enrolment_date', TypeSpec.timestamp()),
-        // The type of this run: "workday" or "non_workday" (day types,
-        // rule 7); settings.rule is the rule of that type. Optional (0.16.0,
-        // additive): a host that knows no day types, or that makes one run,
-        // leaves it out, and a script that does not read it behaves as
-        // before.
+        // The participant's days of the planning horizon (contract 4, day
+        // types rule 7): one entry per local date, ascending, from the day
+        // before the date of `now` through the date of `now` +
+        // `study.horizon_days`. The hosts build it with `schedulingDays`.
         Field(
-          'day_type',
-          TypeSpec.enumeration(dayTypeWireValues),
-          required: false,
-          nullable: true,
+          'days',
+          TypeSpec.list(
+            TypeSpec.object([
+              // The local date, `YYYY-MM-DD`.
+              Field(
+                'date',
+                TypeSpec.string(),
+                constraint: const Constraint(nonEmpty: true),
+              ),
+              // 00:00 of the date, local epoch seconds in the zone of the
+              // run.
+              Field('midnight', TypeSpec.timestamp()),
+              // The participant's type of the date.
+              Field('day_type', TypeSpec.enumeration(dayTypeWireValues)),
+              // The rule of the date: `ruleForDayType` of its type, with
+              // every variant resolved and no variant key.
+              Field('rule', TypeSpec.json()),
+            ]),
+          ),
         ),
       ]),
     ),

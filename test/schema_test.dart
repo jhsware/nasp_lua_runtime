@@ -225,10 +225,10 @@ void main() {
     test('scheduling descriptor', () {
       final d = contractFor(ScriptKind.scheduling)!;
       expect(d.entrypoint, 'schedule');
-      expect(d.ioContractVersion, 3);
+      expect(d.ioContractVersion, 4);
       final json = d.toJson();
       expect(json['kind'], 'scheduling');
-      expect(json['io_contract_version'], 3);
+      expect(json['io_contract_version'], 4);
       expect((json['input'] as Map)['type'], 'object');
       expect((json['output'] as Map)['type'], 'object');
     });
@@ -364,6 +364,7 @@ void main() {
       'signals': <String, Object?>{
         'participant_id': 'p1',
         'enrolment_date': '2026-01-01T00:00:00Z',
+        'days': _schedulingDays(),
       },
       'now': '2026-06-01T00:00:00Z',
     };
@@ -494,6 +495,7 @@ void main() {
       'signals': <String, Object?>{
         'participant_id': 'p1',
         'enrolment_date': '2026-01-01T00:00:00Z',
+        'days': _schedulingDays(),
       },
       'now': '2026-06-01T00:00:00Z',
     };
@@ -574,11 +576,12 @@ void main() {
       },
     );
 
-    test('the contract version is 3 (the additive seed did not bump it)', () {
-      expect(contractFor(ScriptKind.scheduling)!.ioContractVersion, 3);
+    test('the contract version is 4 (the additive seed did not bump it; '
+        'signals.days did)', () {
+      expect(contractFor(ScriptKind.scheduling)!.ioContractVersion, 4);
       expect(
         contractFor(ScriptKind.scheduling)!.toJson()['io_contract_version'],
-        3,
+        4,
       );
     });
   });
@@ -1484,3 +1487,13 @@ void main() {
     });
   });
 }
+
+/// The `signals.days` of a scheduling input at 2026-06-01 with a 7-day
+/// horizon (contract 4).
+List<Map<String, Object?>> _schedulingDays() => schedulingDays(
+  nowLocal: DateTime.utc(2026, 6, 1),
+  horizonDays: 7,
+  days: DayTypes(),
+  rule: const <String, Object?>{},
+  schema: null,
+);
