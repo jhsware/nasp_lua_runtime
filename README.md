@@ -11,10 +11,10 @@ Design documents of this package are in `docs/design/`:
 (contract v3, 0.13.0): the `LocalTimeCodec`, the four host helpers and the
 DST rules. The authority is `nasp_waves_server/docs/design/time-model.md`.
 [day-types.md](docs/design/day-types.md) — workdays and non-workdays
-(0.16.0, 0.17.0): the default week and the participant's week, the
-`_non_workday` settings variants, the day-typed scheduling merge and
-`signals.day_type`. The authority is
-`nasp_waves_server/docs/design/scripting.md` §9.4.
+(0.16.0, 0.17.0, 0.18.0): the default week and the participant's week, the
+`_non_workday` settings variants, the per-day `signals.days` of the
+scheduling input (one run) and `signals.day_type` of the rounds. The
+authority is `nasp_waves_server/docs/design/scripting.md` §9.4.
 
 The security architecture of this package is in
 [docs/security/security-architecture.md](docs/security/security-architecture.md):
@@ -30,9 +30,10 @@ gaps.
   executes one script part, validates the output, and maps every failure onto
   the `ScriptError` taxonomy. `compile(kind, source)` is the static check.
 - Per-kind **I/O contracts**: the bundle kinds (`scheduling`,
-  `question_selection`, `follow_up`, listed in `ScriptKind.bundleParts`) with
-  `io_contract_version = 3`, and the two kinds of a branched question, never
-  a bundle part: `question_follow_up` (the branching script) and
+  `question_selection`, `follow_up`, listed in `ScriptKind.bundleParts`),
+  `scheduling` with `io_contract_version = 4` (0.18.0) and the other two
+  with `io_contract_version = 3`, and the two kinds of a branched question,
+  never a bundle part: `question_follow_up` (the branching script) and
   `question_dynamic` (the dynamic questions script), each with
   `io_contract_version = 2`.
   Each is serialisable as the contract descriptor served by
@@ -45,12 +46,12 @@ gaps.
   `isValidZone`. Both hosts call it before and after each run.
 - The four **local-time helpers** of the sandbox: `local_time`, `at_clock`,
   `add_days`, `add_seconds`.
-- The **day types** (0.16.0, 0.17.0): the day type of a date (`DayTypes`:
-  Saturday and Sunday, or the participant's own week, plus single dates),
-  the `_non_workday` settings variants (automatic for `wake_time` /
-  `sleep_time`; `ruleForDayType`), the participant's day of a moment
-  (`dayTypeAt`) and the day-typed scheduling merge (`mergeDayTyped`). See
-  [Day types](#day-types).
+- The **day types** (0.16.0, 0.17.0, 0.18.0): the day type of a date
+  (`DayTypes`: Saturday and Sunday, or the participant's own week, plus
+  single dates), the `_non_workday` settings variants (automatic for
+  `wake_time` / `sleep_time`; `ruleForDayType`), the participant's day of a
+  moment (`dayTypeAt`) and the per-day list of the scheduling input
+  (`schedulingDays`). See [Day types](#day-types).
 - The explicit **schema type + validator** (path-qualified errors) and total,
   lossless **Dart↔Lua marshalling** (timestamps ↔ epoch seconds, int/double
   preserved). A `timestamp` value is an integer, a double, or an ISO-8601
@@ -145,11 +146,12 @@ Rules:
 
 Since 0.16.0 a participant can have a second wake time and sleep time for
 non-workdays ([day-types.md](docs/design/day-types.md); the authority is
-`nasp_waves_server/docs/design/scripting.md` §9.4). The scripts do not
-change: a script still reads `wake_time` and `sleep_time` from
-`settings.rule`, and the host gives it the pair of the day type. Both hosts
-call the same functions, so the server's simulation and the phone decide the
-same way.
+`nasp_waves_server/docs/design/scripting.md` §9.4). A round script
+(`question_selection`, `follow_up`) still reads `wake_time` and
+`sleep_time` from `settings.rule`, and the host gives it the pair of the
+round's day. Since 0.18.0 a scheduling script reads them per day from
+`signals.days`. Both hosts call the same functions, so the server's
+simulation and the phone decide the same way.
 
 - **Day type.** `DayType.workday` (`workday`) or `DayType.nonWorkday`
   (`non_workday`); `DayType.tryParse`, `dayTypeWireValues`.
@@ -174,29 +176,33 @@ same way.
 - **The rule a script sees.** `ruleForDayType(rule, schema, type)`: a copy
   of the rule without the variant keys; on a non-workday each base takes
   its variant's value when it is non-null. The order of the keys is kept.
-  A script never sees a variant key.
+  A script never sees a variant key. `hasDayTypedRule(rule, schema)` says
+  whether the two rules differ.
 - **The day of a moment.** A participant's day starts at its wake time
   (`wake_time`, `HH:mm`; 00:00 otherwise): `participantDayOf` and
   `dayTypeAt` put 00:40 after a late evening on the day before.
-- **Scheduling.** When `hasDayTypedRule(rule, schema)` is true, the host
-  makes two scheduling runs with the same input and seed, one with the rule
-  and `signals.day_type` of each type, and keeps `mergeDayTyped(...)` and
-  `mergeRegenerateAfter(...)`: each run is read in its own day structure,
-  and a trigger is kept only on a day of its run's type.
+- **Scheduling** (contract 4, 0.18.0). The host sends `signals.days =
+  schedulingDays(nowLocal:, horizonDays:, days:, rule:, schema:)`: one entry
+  per local date from yesterday through `now` + `horizon_days`, each with
+  `date` (`YYYY-MM-DD`), `midnight` (local 00:00), `day_type` and the
+  `rule` of that date. `settings.rule` is the workday rule. The host makes
+  exactly one run. A script writes `at_clock(day.midnight,
+  day.rule.wake_time)` and varies on `day.day_type`.
 - **`signals.day_type`.** An optional, nullable enumeration (`workday`,
-  `non_workday`), last in the `signals` group of all five contracts. On
-  `scheduling` it is the type of the run; on the other kinds the type of
-  the participant's day of the round (`dayTypeAt`), whose `settings.rule`
-  is the rule of that type. Another value is `inputInvalid` at
-  `signals.day_type`.
+  `non_workday`), last in the `signals` group of the four round kinds: the
+  type of the participant's day of the round (`dayTypeAt`), whose
+  `settings.rule` is the rule of that type. Another value is
+  `inputInvalid` at `signals.day_type`. `scheduling` has none since
+  contract 4.
 
-Compatibility: no contract version changes. A rule without a non-null
-variant value runs exactly as on 0.15.0 (the rule is unchanged, the host
-makes one run, and `signals.day_type` is optional). 0.17.0 is not source
-compatible with 0.16.0 (`DayTypes(zone:)` and `weekendWeekdaysOf` are
-gone): move both hosts to `v0.17.0` together.
+Compatibility: 0.18.0 is breaking. The scheduling contract is 4
+(`signals.days` required, `signals.day_type` gone), and `mergeDayTyped` /
+`mergeRegenerateAfter` are removed: a host makes one run. A scheduling part
+pinned to contract 3 must be rewritten (migration table in
+[day-types.md](docs/design/day-types.md) §6). Move both hosts to `v0.18.0`
+together.
 
-## Contract v3: grouped inputs in local time
+## Contract v3 (scheduling v4): grouped inputs in local time
 
 Every script input is grouped by provenance, so the structure itself tells a
 script author where a value comes from:
@@ -207,7 +213,7 @@ script author where a value comes from:
 | `input.question` | `question_follow_up` and `question_dynamic` only. The branched question and its members — the same for every participant. | `question.id`, `question.root_question_id`, `question.questions` |
 | `input.step` | `question_dynamic` only. The step of the presentation that the host runs now. | `step.index`, `step.question_ids` |
 | `input.settings` | The resolved script settings. A participant-scope override wins over the study scope; `settings.rule` carries the script-specific keys. | `settings.rule` |
-| `input.signals` | Participant-specific data the script analyses. **Anything participant-specific is a signal.** Every kind has the optional `day_type` (0.16.0, see [Day types](#day-types)). Device telemetry (location, usage) will be added here later, additively. | `signals.participant_id`, `signals.enrolment_date`, `signals.answers`, `signals.current_round`, `signals.recent_rounds`, `signals.schedule`, `signals.day_type` |
+| `input.signals` | Participant-specific data the script analyses. **Anything participant-specific is a signal.** `scheduling` has the `days` of the horizon (contract 4, 0.18.0); every other kind has the optional `day_type` (0.16.0). See [Day types](#day-types). Device telemetry (location, usage) will be added here later, additively. | `signals.participant_id`, `signals.enrolment_date`, `signals.days`, `signals.answers`, `signals.current_round`, `signals.recent_rounds`, `signals.schedule`, `signals.day_type` |
 | top-level | Invocation values from the host. | `now`, `seed`, `trigger`, `zone` (branch kinds) |
 
 Every timestamp, in the input and in the output, is **local epoch seconds**
@@ -217,11 +223,15 @@ Durations (`delta_seconds`, `trigger_in_seconds`, the 24 h of
 
 Per kind:
 
-- `scheduling` — `schedule(input)` (contract 3): `study {zone, window,
-  horizon_days, length_days?}`, `settings`, `signals {participant_id,
-  enrolment_date}`, `now`, `seed?`. The seed is optional here (0.9.0); it is
-  required on the other kinds. A host that sends none leaves `random()`
-  seeded with 0. Output `triggers[] {trigger_at, tag?}`, `regenerate_after?`.
+- `scheduling` — `schedule(input)` (contract 4 since 0.18.0): `study {zone,
+  window, horizon_days, length_days?}`, `settings` (its `rule` is the
+  workday rule), `signals {participant_id, enrolment_date, days}`, `now`,
+  `seed?`. `signals.days` has one entry per local date from yesterday
+  through `now` + `horizon_days`: `{date, midnight, day_type, rule}`, built
+  by the host with `schedulingDays` (see [Day types](#day-types)). The seed
+  is optional here (0.9.0); it is required on the other kinds. A host that
+  sends none leaves `random()` seeded with 0. Output `triggers[]
+  {trigger_at, tag?}`, `regenerate_after?`.
 - `question_selection` — `select_questions(input)` (contract 3): `study
   {zone, question_sets, questions}`, `settings?`, `signals {participant_id,
   answers}`, `trigger`, `seed`. Each catalog question has an optional
@@ -370,14 +380,15 @@ dependencies:
   nasp_lua_runtime:
     git:
       url: <this repository>
-      ref: v0.17.0
+      ref: v0.18.0
 ```
 
 A host that moves to 0.13.0 or later must convert every timestamp with
 `LocalTimeCodec` and fill the `zone` of the run (see the `## 0.13.0` entry
-of `CHANGELOG.md`). A timestamp string must end with `Z` (0.13.1). The
-server and the phone pin the same tag, so they use the same tz data and the
-same day-type rules (0.16.0, 0.17.0).
+of `CHANGELOG.md`). A timestamp string must end with `Z` (0.13.1). A host
+that moves to 0.18.0 must send `signals.days` on `scheduling` and make one
+run (see the `## 0.18.0` entry). The server and the phone pin the same tag,
+so they use the same tz data and the same day-type rules.
 
 The conformance test suite (`dart test`) is the acceptance gate for any future
 engine swap: same fixtures, same inputs, identical outputs.
