@@ -3,7 +3,11 @@ import 'package:test/test.dart';
 
 /// `signals.day_type` (0.16.0, day types rule 8): an optional, nullable
 /// enumeration (`workday`, `non_workday`) on every contract with a `signals`
-/// group. Additive: no contract version changes.
+/// group except `scheduling`. Additive: no contract version changes.
+///
+/// Scheduling dropped it in contract 4 (0.18.0): its input lists the day
+/// type of every date in `signals.days` instead
+/// (`scheduling_contract_v4_test.dart`).
 void main() {
   const runtime = LuaScriptRuntime();
 
@@ -12,13 +16,6 @@ void main() {
       '(input.signals.day_type == nil and "nil" or input.signals.day_type)';
 
   final kinds = <_Kind>[
-    _Kind(
-      ScriptKind.scheduling,
-      _schedulingInput,
-      'function schedule(input) return { triggers = { '
-      '{ trigger_at = input.now, tag = $read } } } end',
-      (out) => ((out['triggers'] as List).single as Map)['tag'],
-    ),
     _Kind(
       ScriptKind.questionSelection,
       _questionSelectionInput,
@@ -47,17 +44,28 @@ void main() {
     ),
   ];
 
-  test('every contract with a signals group is covered', () {
+  test('every contract with a signals group but scheduling is covered', () {
     final withSignals = [
       for (final kind in ScriptKind.values)
-        if (contractFor(kind)!.input.fields.any((f) => f.name == 'signals'))
+        if (kind != ScriptKind.scheduling &&
+            contractFor(kind)!.input.fields.any((f) => f.name == 'signals'))
           kind,
     ];
     expect(withSignals, [for (final k in kinds) k.kind]);
   });
 
-  test('the additive change keeps every contract version', () {
-    expect(schedulingContractVersion, 3);
+  test('scheduling no longer declares signals.day_type (contract 4)', () {
+    final signals = contractFor(
+      ScriptKind.scheduling,
+    )!.input.fields.firstWhere((f) => f.name == 'signals');
+    expect(
+      signals.type.fields!.map((f) => f.name),
+      isNot(contains('day_type')),
+    );
+  });
+
+  test('the additive change keeps every other contract version', () {
+    expect(schedulingContractVersion, 4);
     expect(questionSelectionContractVersion, 3);
     expect(followUpContractVersion, 3);
     expect(questionFollowUpContractVersion, 2);
@@ -149,29 +157,6 @@ class _Kind {
   final String source;
   final Object? Function(Map<String, Object?> output) readBack;
 }
-
-Map<String, Object?> _schedulingInput() => {
-  'study': <String, Object?>{
-    'zone': 'Europe/Stockholm',
-    'window': <String, Object?>{
-      'start': '2026-01-01T00:00:00Z',
-      'end': '2026-12-31T00:00:00Z',
-    },
-    'horizon_days': 7,
-  },
-  'settings': <String, Object?>{
-    'id': 's1',
-    'scope': 'study',
-    'version': 1,
-    'state': 'published',
-    'rule': <String, Object?>{'wake_time': '07:30'},
-  },
-  'signals': <String, Object?>{
-    'participant_id': 'p1',
-    'enrolment_date': '2026-01-01T09:00:00Z',
-  },
-  'now': '2026-06-01T00:00:00Z',
-};
 
 Map<String, Object?> _questionSelectionInput() => {
   'study': <String, Object?>{

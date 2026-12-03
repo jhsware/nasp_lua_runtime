@@ -1,5 +1,68 @@
 # Changelog
 
+## 0.18.0 — BREAKING
+
+Scheduling contract 4 (`docs/design/day-types.md` 1.2; investigation of
+2026-12-02): the scheduling input lists every day of the horizon with its
+day type and its rule, and the host makes one run. The two-run merge of
+0.16.0 / 0.17.0 is gone. It dropped a trigger that falls between the two
+wake times on the morning after a workday (Saturday 08:00 with wake 07:30 /
+09:00) and doubled one on the morning after a non-workday (Monday 08:00);
+its plan was not the output of any single run; and a script could not see
+the type of a given date.
+
+**Changed (breaking).**
+
+- `schedulingContractVersion` is 4. `signals.days` is required on
+  `scheduling`: one entry per local date, ascending, from the day before
+  the date of `now` through the date of `now` + `study.horizon_days`
+  (`horizon_days + 2` entries). Each entry is `{date, midnight, day_type,
+  rule}`: the date as `YYYY-MM-DD`, its 00:00 as local epoch seconds, the
+  participant's type of that date (override > week > Saturday and Sunday)
+  and `ruleForDayType` of that type. A contract-3 input is `inputInvalid`
+  at `signals.days`.
+- `signals.day_type` is removed from `scheduling` (the validator drops it if
+  a host still sends it). `question_selection`, `follow_up`,
+  `question_follow_up` and `question_dynamic` keep it and their versions.
+- `settings.rule` on `scheduling` is the workday rule (no variant key). The
+  values that depend on the day come from `signals.days[i].rule`.
+- The host makes exactly one scheduling run, with the same `now` and seed
+  as before.
+
+**Added.**
+
+- `schedulingDays({nowLocal, horizonDays, days, rule, schema})`
+  (`lib/src/scheduling_days.dart`, exported): the `signals.days` list. Both
+  hosts build it with this function, so the phone and the server's
+  simulation send the same input. `midnight` is the ISO-8601 string with
+  `Z` of the local 00:00 (the form of every input timestamp). Calendar
+  arithmetic: a DST change does not move the dates. A negative
+  `horizonDays` throws `ArgumentError`.
+
+**Removed.**
+
+- `mergeDayTyped` and `mergeRegenerateAfter`. `participantDayOf` and
+  `dayTypeAt` (rule 6) stay: they give a round its `signals.day_type` and
+  rule. `hasDayTypedRule` stays and now only says whether the two rules
+  differ (the hosts report it as `day_typed`).
+
+**Migration for script authors (v3 → v4).** A scheduling part pinned to
+contract 3 is refused until it is rewritten and saved.
+
+| contract 3 | contract 4 |
+|---|---|
+| `input.settings.rule.wake_time` | `day.rule.wake_time` for each `day` of `input.signals.days` |
+| `at_clock(add_days(input.now, i), wake)` | `at_clock(day.midnight, day.rule.wake_time)` |
+| `input.signals.day_type` (the type of the whole run) | `day.day_type` (the type of that date) |
+| two runs, merged by the host | one run; the script decides per day |
+
+**Migration for hosts.** Build `signals.days` with `schedulingDays` from the
+local `now` of the run, `study.horizon_days`, the participant's `DayTypes`,
+the full rule and the bundle's settings schema; send the workday rule as
+`settings.rule`; make one run; drop `mergeDayTyped` /
+`mergeRegenerateAfter` and `signals.day_type` on scheduling. Move the
+server and the mobile app to `v0.18.0` together.
+
 ## 0.17.0
 
 Day types 2 (`docs/design/day-types.md` 1.1; decided 2026-12-02): Saturday

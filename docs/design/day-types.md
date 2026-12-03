@@ -1,11 +1,15 @@
 # nasp_lua_runtime — Day types: workdays and non-workdays
 
-> **Version:** 1.1
-> **Date:** 2026-12-02
-> **Status:** Describes the code as built (runtime 0.17.0, tag `v0.17.0`).
+> **Version:** 1.2
+> **Date:** 2026-12-03
+> **Status:** Describes the code as built (runtime 0.18.0, tag `v0.18.0`).
 > **Authority:** `nasp_waves_server/docs/design/scripting.md` §9.4 (the
 > day-type rules of both hosts). This document describes the part that lives
 > in this package.
+> **Changed in 1.2 (0.18.0):** the `scheduling` input lists every day of the
+> horizon with its type and rule (`signals.days`, contract 4); the host
+> makes one run; `mergeDayTyped` and `mergeRegenerateAfter` are removed;
+> `signals.day_type` is gone from `scheduling`.
 > **Changed in 1.1 (0.17.0):** Saturday and Sunday are the default
 > non-workdays in every zone (the zone-based weekend table is removed); a
 > participant can state their own week; `wake_time` and `sleep_time` have
@@ -23,17 +27,19 @@ single day in the mobile app. Every bundle whose settings schema has
 `wake_time` / `sleep_time` has the non-workday times; no bundle has to
 declare them.
 
-The scripts do not change. A script still reads only `wake_time` and
-`sleep_time` from `settings.rule`; the host decides which pair it gets. The
-host can also tell the script the type of the day in the optional
-`signals.day_type`, which an older script ignores.
+The round scripts do not change. A `question_selection` or `follow_up`
+script still reads `wake_time` and `sleep_time` from `settings.rule`; the
+host gives it the rule of the round's day, and the type of that day in the
+optional `signals.day_type`, which an older script ignores.
 
-The scheduling part runs once for the whole planning horizon with one
-`settings.rule`, so a host cannot give it different times per day. It makes
-two runs instead, one per day type, and keeps the triggers of each run on
-the days of its type. The server's simulation and the phone must decide this
-the same way, so the rules live here, next to `LocalTimeCodec` and the tz
-data, and ride on the tag.
+The scheduling part plans the whole horizon in one run. Its input lists
+every day of the horizon with the participant's type of that date and the
+rule of that date (`signals.days`, contract 4), so a script places each
+day's triggers from that day's own wake and sleep times, and can vary on
+the type of a date ("fewer beeps on non-workdays", "the evening before a
+workday"). The server's simulation and the phone must build the same list,
+so the rules live here, next to `LocalTimeCodec` and the tz data, and ride
+on the tag.
 
 ## 2. The rules
 
@@ -65,21 +71,18 @@ data, and ride on the tag.
    at or after the wake time of that date (from the rule of that date's own
    type), else to the date before. So 00:40 after a late evening belongs to
    the day before (§5).
-7. **Day-typed scheduling.** When the two rules of rule 5 are equal, the
-   host makes one run, as before. Otherwise it makes two runs with the same
-   input and seed, differing only in `settings.rule` and
-   `signals.day_type`. Each run is read in its own day structure: in the
-   run of type P, a trigger at `t` belongs to the calendar date of `t` when
-   its clock time is at or after that run's wake time, else to the date
-   before; the host keeps the trigger only when that date has type P. The
-   kept triggers are ordered by time; `regenerate_after` is the earlier of
-   the two when both are set, else the one that is set. If either run fails
-   the whole run fails (§6).
+7. **The scheduling input lists the days.** The `scheduling` input
+   (contract 4) has `signals.days`: one entry per local date from the day
+   before the date of `now` through the date of `now` + `horizon_days`
+   (yesterday is included because a day that started yesterday can still
+   be running after midnight), each with its `date`, `midnight`,
+   `day_type` and `rule` (`schedulingDays`). `settings.rule` is the
+   workday rule. The host makes exactly one run (§6).
 8. **`signals.day_type`.** An optional string, `workday` or `non_workday`,
-   on every contract with a `signals` group. On `scheduling` it is the type
-   of the run; on the other kinds it is the type of the day (rule 6) of the
-   round, and their `settings.rule` is the rule of that type. Additive: no
-   contract version changes (§7).
+   on the round kinds only: `question_selection`, `follow_up`,
+   `question_follow_up` and `question_dynamic`. It is the type of the day
+   (rule 6) of the round, and their `settings.rule` is the rule of that
+   type. `scheduling` has none since contract 4 (§7).
 
 ## 3. The week (rules 2 and 3)
 
@@ -216,7 +219,43 @@ Sunday non-workdays:
 `DayTypes` (§3) holds rules 2 and 3: `of(localDate)` reads only the date
 fields. `DayTypes.keyOf(date)` gives the override key of a date.
 
-## 6. Day-typed scheduling (rule 7)
+## 6. The scheduling input lists the days (rule 7)
+
+The scheduling part plans the whole horizon in one run. Contract 4 gives it
+every day of the horizon in `signals.days`, so each day has its own wake and
+sleep times and its own type.
+
+```dart
+List<Map<String, Object?>> schedulingDays({
+  required DateTime nowLocal,          // `now` as a local time (LocalTimeCodec.toLocal)
+  required int horizonDays,            // study.horizon_days
+  required DayTypes days,              // the participant's week and overrides
+  required Map<String, Object?> rule,  // the full rule, variant keys included
+  required Schema? schema,             // the bundle's settings schema
+})
+```
+
+It returns one entry per local date, ascending, from the day before the
+date of `nowLocal` through the date of `nowLocal` + `horizonDays`: that is
+`horizonDays + 2` entries. Each entry is a new map with the keys in this
+order, so both hosts serialise it the same way:
+
+| key | value |
+|---|---|
+| `date` | the date, `YYYY-MM-DD` (`DayTypes.keyOf`) |
+| `midnight` | 00:00 of the date as the ISO-8601 string with `Z` of the local time (`2026-12-05T00:00:00.000Z`), the form of every timestamp of an input; the script sees local epoch seconds |
+| `day_type` | `days.of(date).wire`: the override, else the week, else Saturday and Sunday |
+| `rule` | `ruleForDayType(rule, schema, days.of(date))`: every variant resolved, no variant key |
+
+**Why yesterday.** A participant's day that started yesterday can still be
+running after midnight, when the sleep time is after midnight. At Sunday
+00:05 with a Saturday sleep time of 00:30, only Saturday's entry can place
+the beep before sleep at 00:10.
+
+The dates are calendar arithmetic on the date of `nowLocal`
+(`DateTime.utc(y, m, d + i)`), so a DST change in the zone of the run does
+not move them; consecutive `midnight`s are always 86400 local seconds apart.
+`schedulingDays` throws `ArgumentError` for a negative `horizonDays`.
 
 The host procedure for one scheduling run:
 
@@ -225,51 +264,81 @@ The host procedure for one scheduling run:
    participant's week, or null>, overrides: <the participant's
    overrides>)`. The host passes the schema as the bundle declares it; the
    functions add the automatic variants themselves.
-2. When `hasDayTypedRule(rule, schema)` is false, make one run, as before,
-   with `settings.rule = ruleForDayType(rule, schema, DayType.workday)` (the
-   rule without variant keys) and no `signals.day_type`.
-3. Otherwise make two runs with the same input and the same seed: the run
-   of type P has `settings.rule = ruleForDayType(rule, schema, P)` and
-   `signals.day_type = P.wire`. If either run fails, the whole run fails.
-4. Keep `mergeDayTyped<T>(workday: ..., nonWorkday: ..., localTimeOf: ...,
-   days: days, rule: rule, schema: schema)` and
-   `mergeRegenerateAfter(workdayRegenerateAfter, nonWorkdayRegenerateAfter)`.
+2. Send `settings.rule = ruleForDayType(rule, schema, DayType.workday)`
+   (the workday rule, no variant key) and `signals.days = schedulingDays(...)`
+   with the local `now` of the run.
+3. Make exactly one run.
 
-`mergeDayTyped` is generic over the host's trigger type: the server works on
-local values, the phone's engine holds instants and passes
-`(t) => LocalTimeCodec.toLocal(t.at, zone)` as `localTimeOf`. The result is a
-new list ordered by the wall-clock time; equal times keep their order, the
-workday run first.
+A script places the triggers of each day from that day's entry:
 
-Each run is read in its own day structure, which is deliberately not rule 6:
-under rule 6 a trigger of the workday run at Saturday 08:00 (after the
-workday wake, before the non-workday wake) would count as Friday's and leak
-into the plan. With the rule of §5:
+```lua
+for _, day in ipairs(input.signals.days) do
+  local wake = at_clock(day.midnight, day.rule.wake_time)
+  local sleep = at_clock(day.midnight, day.rule.sleep_time)
+  if sleep <= wake then sleep = add_days(sleep, 1) end
+  -- ... place the beeps of this day between wake and sleep
+  if day.day_type == "non_workday" then
+    -- ... a non-workday variation
+  end
+end
+```
 
-| run | trigger | its day in this run | kept |
-|---|---|---|---|
-| workday | Friday 10:00 | Friday | yes |
-| workday | Saturday 00:10 | Friday (late beep) | yes |
-| workday | Saturday 08:00 | Saturday | no |
-| workday | Sunday 12:00 | Sunday | no |
-| workday | Monday 08:00 | Monday | yes |
-| non-workday | Friday 10:00 | Friday | no |
-| non-workday | Saturday 08:00 | Friday (before 09:00) | no |
-| non-workday | Saturday 09:30 | Saturday | yes |
-| non-workday | Monday 00:40 | Sunday (late beep) | yes |
-| non-workday | Monday 10:00 | Monday | no |
+**Worked example** (`test/scheduling_v4_e2e_test.dart`). Wake 07:30 /
+sleep 22:30 on workdays, wake 09:00 / sleep 00:30 on non-workdays, the
+default week, `now` Thursday 2026-12-03 10:00, horizon 5. Per day the script
+places a fixed 08:00 beep, a beep 30 minutes after wake, a "weekend" beep at
+12:00 on a non-workday only and a beep 20 minutes before sleep, and skips
+every beep at or before `now`. Friday to Monday:
 
-A moment between the two wake times on the morning after a non-workday
-(Monday 08:00 above) is Monday's in the workday run and Sunday's in the
-non-workday run, so a trigger there is kept from both runs. A scheduling
-script that keeps its beeps between wake and sleep does not place one there.
+| day | beeps (local time) |
+|---|---|
+| Friday (workday) | Fri 08:00 fixed, Fri 08:00 wake, Fri 22:10 sleep |
+| Saturday (non-workday) | Sat 08:00 fixed, Sat 09:30 wake, Sat 12:00 weekend, **Sun 00:10** sleep |
+| Sunday (non-workday) | Sun 08:00 fixed, Sun 09:30 wake, Sun 12:00 weekend, **Mon 00:10** sleep |
+| Monday (workday) | Mon 08:00 fixed, Mon 08:00 wake, Mon 22:10 sleep |
 
-`mergeRegenerateAfter(workday, nonWorkday)`: the earlier of the two when
-both are set, else the one that is set, else null.
+Every day has exactly one fixed 08:00 beep. Under the two-run merge of
+0.16.0 / 0.17.0 Saturday had none (the workday run dropped Saturday, and the
+non-workday run read Saturday 08:00, before its 09:00 wake, as Friday's) and
+Monday had two (Monday's in the workday run, and Sunday's in the non-workday
+run because it is before 09:00). Nothing downstream removed the double.
+
+**Why not two runs.** Until 0.18.0 a host made two runs, one with the rule
+of each day type, and kept each run's triggers on the days of its type
+(`mergeDayTyped`). Besides the dropped and doubled triggers above, the
+merged plan was not the output of any single run: a horizon-wide rule (N
+beeps a week, randomly chosen days, a minimum gap across midnight) was not
+guaranteed, and the two runs' `random()` streams diverged when the number
+of draws per day depended on the length of the window. And a script could
+not see the type of a given date, only the type the whole run pretended
+every day was. Contract 4 removes the merge.
+
+**Why not ask the host per day.** A helper such as `day_of(ts)` would be a
+host query. The Lua-to-Dart helpers are synchronous inside
+`LuaScriptRuntime.run`, so the answer would come from data loaded before
+the run but outside the validated `input`. Then the same source, input,
+`now` and seed would no longer fix the output, the server could not
+reproduce a phone run from its input, and the data would escape the
+contract's validation. `study.horizon_days` already bounds the list, so it
+goes in the input.
+
+**Migration for script authors (contract 3 → 4).** A scheduling part pinned
+to contract 3 is refused until it is rewritten and saved, as for the
+earlier bumps (server `docs/design/scripting.md` §4.5).
+
+| contract 3 | contract 4 |
+|---|---|
+| `input.settings.rule.wake_time` (the rule of the run's type) | `day.rule.wake_time` for each `day` of `input.signals.days` |
+| `at_clock(add_days(input.now, i), wake)` | `at_clock(day.midnight, day.rule.wake_time)` |
+| `input.signals.day_type` (the type of the whole run) | `day.day_type` (the type of that date) |
+| two runs, merged by the host | one run; the script decides per day |
+
+`input.settings.rule` is still there and is the workday rule, so a value
+that does not depend on the day can still be read from it.
 
 ## 7. `signals.day_type` (rule 8)
 
-The last field of the `signals` group of `scheduling`, `question_selection`,
+The last field of the `signals` group of `question_selection`,
 `follow_up`, `question_follow_up` and `question_dynamic`:
 
 ```json
@@ -283,14 +352,17 @@ absent or null reaches Lua as nil.
 
 | kind | `signals.day_type` | `settings.rule` |
 |---|---|---|
-| `scheduling` | the type of the run (§6); absent when the host makes one run | `ruleForDayType(rule, schema, that type)` |
 | `question_selection` | `dayTypeAt(trigger time)` | the rule of that type |
 | `follow_up` | `dayTypeAt` of the answered round | the rule of that type |
 | `question_follow_up` | `dayTypeAt` of the presentation | (no settings) |
 | `question_dynamic` | `dayTypeAt` of the presentation | (no settings) |
 
-No contract version changes: the bundle kinds stay at 3, the branch kinds
-at 2. A host that knows no day types sends no `day_type`.
+`scheduling` has no `signals.day_type` since contract 4: the type of each
+date is `signals.days[i].day_type` (§6). The validator drops an input key
+that the descriptor does not declare, so a `day_type` that a host still
+sends on `scheduling` never reaches the script; it is not an error. The
+other kinds keep their versions: `question_selection` and `follow_up` at 3,
+the branch kinds at 2. A host that knows no day types sends no `day_type`.
 
 ## 8. The API
 
@@ -320,35 +392,43 @@ Map<String, Object?> ruleForDayType(
     Map<String, Object?> rule, Schema? schema, DayType type);
 bool hasDayTypedRule(Map<String, Object?> rule, Schema? schema);
 
-// lib/src/day_typed_merge.dart (rules 6-7)
+// lib/src/day_typed_merge.dart (rule 6; the name is historical)
 DateTime participantDayOf(DateTime local,
     {required DayTypes days, required Map<String, Object?> rule,
      required Schema? schema});
 DayType dayTypeAt(DateTime local,
     {required DayTypes days, required Map<String, Object?> rule,
      required Schema? schema});
-List<T> mergeDayTyped<T>({required List<T> workday,
-    required List<T> nonWorkday, required DateTime Function(T) localTimeOf,
-    required DayTypes days, required Map<String, Object?> rule,
-    required Schema? schema});
-DateTime? mergeRegenerateAfter(DateTime? workday, DateTime? nonWorkday);
+
+// lib/src/scheduling_days.dart (rule 7)
+List<Map<String, Object?>> schedulingDays({required DateTime nowLocal,
+    required int horizonDays, required DayTypes days,
+    required Map<String, Object?> rule, required Schema? schema});
 ```
+
+`hasDayTypedRule` is true when the two rules of rule 5 differ. The hosts
+report it as `day_typed`; since 0.18.0 it no longer decides how many runs a
+host makes.
 
 ## 9. Compatibility
 
-No contract version changes, no change to the validator, the marshaller,
-the sandbox or `lib/src/schema.dart`. A rule without a non-null variant
-value runs exactly as on 0.15.0: `ruleForDayType` returns it unchanged,
-`hasDayTypedRule` is false, so a host makes one run, and
-`signals.day_type` is optional. A bundle with `wake_time` / `sleep_time`
-whose rule has a non-null `wake_time_non_workday` or
-`sleep_time_non_workday` is day-typed without declaring anything.
+0.18.0 is a **breaking** release:
 
-0.17.0 is **not source compatible** with 0.16.0: `DayTypes(zone:)`,
+- The `scheduling` contract is 4. `signals.days` is required, so an input
+  of contract 3 is `inputInvalid` at `signals.days`. A scheduling part
+  pinned to contract 3 is refused until it is rewritten (§6, migration).
+- `signals.day_type` is gone from `scheduling`; the other kinds keep it.
+- `mergeDayTyped` and `mergeRegenerateAfter` are removed. A host makes one
+  run.
+- The output of `scheduling`, every other contract, the validator, the
+  marshaller and the sandbox are unchanged.
+
+The day-type rules ride on the tag: the server and the phone must pin the
+same tag, so both move to `v0.18.0` together.
+
+0.17.0 was not source compatible with 0.16.0: `DayTypes(zone:)`,
 `DayTypes.zone`, `DayTypes.weekendWeekdays`, `weekendWeekdaysOf`,
-`weekendExceptions` and `defaultWeekendWeekdays` are gone. The day-type
-rules ride on the tag: the server and the phone must pin the same tag, so
-both move to `v0.17.0` together.
+`weekendExceptions` and `defaultWeekendWeekdays` are gone.
 
 ## 10. The tests
 
@@ -364,13 +444,23 @@ both move to `v0.17.0` together.
   `Schema.fromJson`, a declared variant wins, a base of another type or
   format or a nested one gets none, the same instance when nothing is
   added).
-- `test/day_typed_merge_test.dart`: rules 6-7 by the examples of §5 and §6,
-  a Friday-to-Monday span, the overrides, a rule without `wake_time`, an
-  invalid `wake_time`, the order of equal times, instants converted with
-  `LocalTimeCodec`, `mergeRegenerateAfter`.
-- `test/day_type_signal_test.dart`: rule 8 on each of the five kinds
+- `test/day_typed_merge_test.dart`: rule 6 by the examples of §5, the
+  overrides, a rule without variants, a rule without `wake_time`, an
+  invalid `wake_time`, instants converted with `LocalTimeCodec`.
+- `test/scheduling_days_test.dart`: `schedulingDays` (the count, the order
+  and the keys, `midnight`, month, year, leap-day and DST boundaries, the
+  default week, a week with only Sunday, an override over the week, the
+  rule of each day with declared and automatic variants, a rule without
+  variants, the input rule unchanged).
+- `test/scheduling_contract_v4_test.dart`: contract 4 (the descriptor, a
+  valid input, a missing or malformed `signals.days`, a `signals.day_type`
+  on scheduling is dropped, `midnight` reaches Lua as local epoch seconds,
+  `at_clock(day.midnight, day.rule.wake_time)`).
+- `test/scheduling_v4_e2e_test.dart`: the worked example of §6 and
+  determinism.
+- `test/day_type_signal_test.dart`: rule 8 on each of the four round kinds
   (absent, both values, null, invalid values, the descriptor, the contract
-  versions).
+  versions), and that scheduling no longer declares it.
 
 ## 11. Differences from the tasks
 
@@ -386,3 +476,12 @@ both move to `v0.17.0` together.
   `test/day_types_test.dart` to `test/day_type_variants_test.dart`, and the
   automatic variants have their own file, to keep each file under 500
   lines.
+- **`midnight`** (0.18.0) is the ISO-8601 string with `Z` in the list that
+  `schedulingDays` returns, not a `DateTime`: the validator accepts a
+  timestamp only in its wire forms (a string with `Z` or a number), and
+  the hosts render every other timestamp of an input the same way.
+- **`day_typed_merge.dart`** (0.18.0) keeps its name; it now holds rule 6
+  only. Renaming it to `participant_day.dart` needs a file deletion, which
+  is left for a later clean-up.
+- **`signals.day_type` on scheduling** (0.18.0) is dropped by the
+  validator, not refused: the validator drops every undeclared key.

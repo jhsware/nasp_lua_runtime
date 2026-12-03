@@ -3,11 +3,17 @@ import 'package:test/test.dart';
 
 const _runtime = LuaScriptRuntime();
 
-// Fixtures follow contract v3: `study` (study variables, with the `zone` of
-// the run), `settings` (the resolved script settings), `signals`
-// (participant-specific data) and the top-level invocation values (`now`,
-// `seed`, `trigger`). The timestamps are local epoch seconds in the zone of
-// the run; the runtime itself does not convert them.
+// Fixtures follow contract v3 (scheduling: v4): `study` (study variables,
+// with the `zone` of the run), `settings` (the resolved script settings),
+// `signals` (participant-specific data; on scheduling with the `days` of the
+// horizon) and the top-level invocation values (`now`, `seed`, `trigger`).
+// The timestamps are local epoch seconds in the zone of the run; the runtime
+// itself does not convert them.
+
+const _schedulingRule = <String, Object?>{
+  'frequency': 'daily',
+  'times': ['09:00'],
+};
 
 Map<String, Object?> _schedulingInput({int horizon = 3}) => {
   'study': <String, Object?>{
@@ -23,14 +29,18 @@ Map<String, Object?> _schedulingInput({int horizon = 3}) => {
     'scope': 'study',
     'version': 1,
     'state': 'published',
-    'rule': <String, Object?>{
-      'frequency': 'daily',
-      'times': ['09:00'],
-    },
+    'rule': _schedulingRule,
   },
   'signals': <String, Object?>{
     'participant_id': 'p1',
     'enrolment_date': '2026-01-01T00:00:00Z',
+    'days': schedulingDays(
+      nowLocal: DateTime.utc(2026, 6, 1),
+      horizonDays: horizon,
+      days: DayTypes(),
+      rule: _schedulingRule,
+      schema: null,
+    ),
   },
   'now': '2026-06-01T00:00:00Z',
 };
@@ -658,7 +668,7 @@ end
     });
   });
 
-  group('contract v3', () {
+  group('contract v3 (scheduling v4)', () {
     const expectedInputFields = <ScriptKind, List<String>>{
       ScriptKind.scheduling: ['study', 'settings', 'signals', 'now', 'seed'],
       ScriptKind.questionSelection: [
@@ -670,17 +680,28 @@ end
       ],
       ScriptKind.followUp: ['study', 'settings', 'signals', 'now', 'seed'],
     };
+    // Scheduling is contract 4 since 0.18.0 (signals.days); the grouped
+    // input of contract 3 is unchanged.
+    const expectedVersion = <ScriptKind, int>{
+      ScriptKind.scheduling: 4,
+      ScriptKind.questionSelection: 3,
+      ScriptKind.followUp: 3,
+    };
 
     // question_follow_up and question_dynamic are not bundle parts and have
     // their own contract version 2 (their contract tests).
     test(
-      'every bundle kind is io_contract_version 3 with the grouped input',
+      'every bundle kind has its io_contract_version and the grouped input',
       () {
         for (final kind in ScriptKind.bundleParts) {
           final d = contractFor(kind)!;
-          expect(d.ioContractVersion, 3, reason: kind.id);
+          expect(d.ioContractVersion, expectedVersion[kind], reason: kind.id);
           final json = d.toJson();
-          expect(json['io_contract_version'], 3, reason: kind.id);
+          expect(
+            json['io_contract_version'],
+            expectedVersion[kind],
+            reason: kind.id,
+          );
           final names = ((json['input'] as Map)['fields'] as List)
               .map((f) => (f as Map)['name'])
               .toList();
